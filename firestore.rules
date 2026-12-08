@@ -1,0 +1,332 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'riskProfile',
+          'favoriteSports',
+          'favoriteLeagues',
+          'bankroll',
+          'pushAlertsEnabled',
+          'subscriptionTier',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'riskProfile',
+          'favoriteSports',
+          'favoriteLeagues',
+          'bankroll',
+          'pushAlertsEnabled',
+          'subscriptionTier',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.riskProfile in ['prudent', 'equilibre', 'audacieux']
+        && data.favoriteSports is list
+        && data.favoriteSports.size() >= 0 && data.favoriteSports.size() <= 4
+        && (data.favoriteSports.size() == 0 || data.favoriteSports[0] is string)
+        && data.favoriteSports.hasOnly(['football', 'basketball', 'tennis', 'rugby'])
+        && data.favoriteLeagues is list
+        && data.favoriteLeagues.size() <= 10
+        && (data.favoriteLeagues.size() == 0 || (data.favoriteLeagues[0] is string && data.favoriteLeagues[0].size() <= 80))
+        && data.bankroll is number && data.bankroll >= 1 && data.bankroll <= 10000000
+        && data.pushAlertsEnabled is bool
+        && data.subscriptionTier in ['free', 'premium']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedPick(data, userId, pickId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'matchId',
+          'matchTitle',
+          'sport',
+          'market',
+          'odds',
+          'stake',
+          'confidence',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'matchId',
+          'matchTitle',
+          'sport',
+          'market',
+          'odds',
+          'stake',
+          'confidence',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == pickId
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && isValidId(data.matchId)
+        && data.matchId.size() <= 64
+        && data.matchTitle is string && data.matchTitle.size() >= 3 && data.matchTitle.size() <= 120
+        && data.sport in ['football', 'basketball', 'tennis', 'rugby']
+        && data.market is string && data.market.size() >= 2 && data.market.size() <= 80
+        && data.odds is number && data.odds >= 1.01 && data.odds <= 500
+        && data.stake is number && data.stake >= 1 && data.stake <= 1000000
+        && data.confidence is number && data.confidence >= 0 && data.confidence <= 100
+        && data.status in ['pending', 'won', 'lost', 'void']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlertSubscription(data, userId, matchId) {
+      return data.keys().hasAll([
+          'matchId',
+          'userId',
+          'matchTitle',
+          'triggers',
+          'enabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'matchId',
+          'userId',
+          'matchTitle',
+          'triggers',
+          'enabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.matchId)
+        && data.matchId == matchId
+        && data.matchId.size() <= 64
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.matchTitle is string && data.matchTitle.size() >= 3 && data.matchTitle.size() <= 120
+        && data.triggers is list
+        && data.triggers.size() >= 1 && data.triggers.size() <= 6
+        && data.triggers[0] is string
+        && data.triggers.hasOnly(['goal', 'momentum', 'odds_shift', 'final_whistle', 'red_card', 'set_break'])
+        && data.enabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, roomId, messageId) {
+      return data.keys().hasAll([
+          'id',
+          'room',
+          'authorId',
+          'authorName',
+          'authorTier',
+          'text',
+          'matchId',
+          'matchTitle',
+          'market',
+          'odds',
+          'confidence',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'room',
+          'authorId',
+          'authorName',
+          'authorTier',
+          'text',
+          'matchId',
+          'matchTitle',
+          'market',
+          'odds',
+          'confidence',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == messageId
+        && data.room in ['general', 'football', 'basketball', 'tennis', 'rugby']
+        && data.room == roomId
+        && isValidId(data.authorId)
+        && data.authorId == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorTier in ['free', 'premium']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
+        && data.matchId is string && data.matchId.size() <= 64
+        && data.matchTitle is string && data.matchTitle.size() <= 120
+        && data.market is string && data.market.size() <= 80
+        && data.odds is number && data.odds >= 0 && data.odds <= 500
+        && data.confidence is number && data.confidence >= 0 && data.confidence <= 100
+        && data.createdAt is timestamp;
+    }
+
+    // 4. Collection Match Blocks
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update Preferences & Profile
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'riskProfile', 'favoriteSports', 'favoriteLeagues', 'bankroll', 'pushAlertsEnabled', 'updatedAt'])
+          ||
+          // Action: Update Subscription Tier
+          incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionTier', 'updatedAt'])
+        );
+
+      allow delete: if false;
+
+      match /picks/{pickId} {
+        allow get: if isValidId(userId) && isValidId(pickId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(pickId)
+          && isOwner(userId)
+          && isValidSavedPick(incoming(), userId, pickId)
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(pickId)
+          && isOwner(userId)
+          && isValidSavedPick(incoming(), userId, pickId)
+          && existing().status == 'pending'
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().matchId == existing().matchId
+          && incoming().matchTitle == existing().matchTitle
+          && incoming().sport == existing().sport
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            // Action: Settle Pick Outcome
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ||
+            // Action: Adjust Pending Stake
+            (incoming().status == 'pending' && incoming().diff(existing()).affectedKeys().hasOnly(['stake', 'updatedAt']))
+          );
+
+        allow delete: if isValidId(userId) && isValidId(pickId) && isOwner(userId);
+      }
+
+      match /alerts/{matchId} {
+        allow get: if isValidId(userId) && isValidId(matchId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().userId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && isValidAlertSubscription(incoming(), userId, matchId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && isValidAlertSubscription(incoming(), userId, matchId)
+          && incoming().matchId == existing().matchId
+          && incoming().userId == existing().userId
+          && incoming().matchTitle == existing().matchTitle
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            // Action: Toggle or Update Alert Triggers
+            incoming().diff(existing()).affectedKeys().hasOnly(['triggers', 'enabled', 'updatedAt'])
+          );
+
+        allow delete: if isValidId(userId) && isValidId(matchId) && isOwner(userId);
+      }
+    }
+
+    match /chatRooms/{roomId}/messages/{messageId} {
+      allow get: if isValidId(roomId)
+        && isValidId(messageId)
+        && roomId in ['general', 'football', 'basketball', 'tennis', 'rugby']
+        && isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow list: if isValidId(roomId)
+        && roomId in ['general', 'football', 'basketball', 'tennis', 'rugby']
+        && isSignedIn()
+        && existing().room == roomId
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow create: if isValidId(roomId)
+        && isValidId(messageId)
+        && roomId in ['general', 'football', 'basketball', 'tennis', 'rugby']
+        && isSignedIn()
+        && isValidChatMessage(incoming(), roomId, messageId)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && incoming().authorTier == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.subscriptionTier;
+
+      allow update: if false;
+      allow delete: if isValidId(roomId)
+        && isValidId(messageId)
+        && isSignedIn()
+        && existing().authorId == request.auth.uid;
+    }
+  }
+}

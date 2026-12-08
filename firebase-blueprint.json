@@ -1,0 +1,286 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil utilisateur personnalisé, préférences sportives, profil de risque et statut d'abonnement premium.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Public pseudo or display name."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "format": "email",
+          "description": "Verified user email address."
+        },
+        "riskProfile": {
+          "type": "string",
+          "enum": ["prudent", "equilibre", "audacieux"],
+          "description": "Personalized prediction risk tolerance."
+        },
+        "favoriteSports": {
+          "type": "array",
+          "description": "Up to 4 preferred sports."
+        },
+        "favoriteLeagues": {
+          "type": "array",
+          "description": "Up to 10 preferred leagues."
+        },
+        "bankroll": {
+          "type": "number",
+          "description": "Reference bankroll in EUR for Kelly criterion staking."
+        },
+        "pushAlertsEnabled": {
+          "type": "boolean",
+          "description": "Whether live match push notifications are enabled."
+        },
+        "subscriptionTier": {
+          "type": "string",
+          "enum": ["free", "premium"],
+          "description": "Active membership tier."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "riskProfile",
+        "favoriteSports",
+        "favoriteLeagues",
+        "bankroll",
+        "pushAlertsEnabled",
+        "subscriptionTier",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedPick": {
+      "title": "SavedPick",
+      "description": "Pronostic suivi par l'utilisateur avec cote, mise calculée et statut de résultat.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "sport": {
+          "type": "string",
+          "enum": ["football", "basketball", "tennis", "rugby"]
+        },
+        "market": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "odds": {
+          "type": "number"
+        },
+        "stake": {
+          "type": "number"
+        },
+        "confidence": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "won", "lost", "void"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "matchId",
+        "matchTitle",
+        "sport",
+        "market",
+        "odds",
+        "stake",
+        "confidence",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchAlertSubscription": {
+      "title": "MatchAlertSubscription",
+      "description": "Abonnement aux alertes push en temps réel pour un match donné.",
+      "type": "object",
+      "properties": {
+        "matchId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "triggers": {
+          "type": "array",
+          "description": "Alert trigger types."
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "matchId",
+        "userId",
+        "matchTitle",
+        "triggers",
+        "enabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message en temps réel dans un salon sportif pour partager analyses et pronostics entre utilisateurs connectés.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "room": {
+          "type": "string",
+          "enum": ["general", "football", "basketball", "tennis", "rugby"]
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "authorTier": {
+          "type": "string",
+          "enum": ["free", "premium"]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "matchId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "matchTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "market": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "odds": {
+          "type": "number"
+        },
+        "confidence": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "room",
+        "authorId",
+        "authorName",
+        "authorTier",
+        "text",
+        "matchId",
+        "matchTitle",
+        "market",
+        "odds",
+        "confidence",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Profil privé de l'utilisateur et configuration de ses pronostics personnalisés."
+    },
+    "/users/{userId}/picks/{pickId}": {
+      "schema": {
+        "$ref": "#/entities/SavedPick"
+      },
+      "description": "Pronostics enregistrés et suivis par l'utilisateur."
+    },
+    "/users/{userId}/alerts/{matchId}": {
+      "schema": {
+        "$ref": "#/entities/MatchAlertSubscription"
+      },
+      "description": "Préférences d'alertes push en direct par match."
+    },
+    "/chatRooms/{roomId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ChatMessage"
+      },
+      "description": "Messages partagés en temps réel par les utilisateurs inscrits dans chaque salon sportif."
+    }
+  }
+}
