@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { offlineCache } from '../services/offlineCache';
 
 export interface LiveAlertNotification {
   id: string;
@@ -10,30 +11,80 @@ export interface LiveAlertNotification {
   read: boolean;
 }
 
+function playNotificationTone() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.09, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+    gain.connect(ctx.destination);
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(660, now);
+    osc1.frequency.setValueAtTime(880, now + 0.11);
+    osc1.connect(gain);
+    osc1.start(now);
+    osc1.stop(now + 0.36);
+
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 500);
+  } catch {
+    // WebAudio blocked prior to gesture — fail safely
+  }
+}
+
+async function trySystemNotification(title: string, body: string, tag: string) {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
+    return;
+  }
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const existingReg = await navigator.serviceWorker.getRegistration();
+      const swReg =
+        existingReg ||
+        (await Promise.race<ServiceWorkerRegistration | undefined>([
+          navigator.serviceWorker.ready,
+          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 650)),
+        ]));
+      if (swReg && typeof swReg.showNotification === 'function') {
+        await swReg.showNotification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag,
+        });
+        return;
+      }
+    }
+
+    // Fallback when SW isn't active (Vite dev / iOS / iframe)
+    new Notification(title, {
+      body,
+      icon: '/pwa-192x192.png',
+      tag,
+    });
+  } catch {
+    // Restricted iframe or browser environment — in-app toast already handled
+  }
+}
+
 export function usePushAlerts(enabled: boolean) {
   const [permission, setPermission] = useState<NotificationPermission>(
     typeof Notification !== 'undefined' ? Notification.permission : 'default',
   );
-  const [alerts, setAlerts] = useState<LiveAlertNotification[]>([
-    {
-      id: 'init_alert_1',
-      matchId: 'psg_bayern_ucl_01',
-      title: 'Signal Momentum · PSG 2-1 Bayern',
-      body: 'Indice d’attaque dangereuse PSG à 74% sur les 10 dernières minutes (xG 2.18).',
-      timestamp: new Date().toISOString(),
-      category: 'momentum',
-      read: false,
-    },
-    {
-      id: 'init_alert_2',
-      matchId: 'bos_den_nba_02',
-      title: 'Variation Cote · Celtics -4.5',
-      body: 'La cote domicile passe de 1.62 à 1.54 suite à une série 11-2 dans le Q3.',
-      timestamp: new Date(Date.now() - 4 * 60000).toISOString(),
-      category: 'odds_shift',
-      read: true,
-    },
-  ]);
+  const [alerts, setAlerts] = useState<LiveAlertNotification[]>(() => offlineCache.getAlertsLog());
+  const [latestToast, setLatestToast] = useState<LiveAlertNotification | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (typeof Notification !== 'undefined') {
@@ -41,12 +92,36 @@ export function usePushAlerts(enabled: boolean) {
     }
   }, []);
 
+  useEffect(() => {
+    offlineCache.saveAlertsLog(alerts);
+  }, [alerts]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    setLatestToast(null);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
+
   const requestPushPermission = useCallback(async () => {
     if (typeof Notification === 'undefined') return 'denied' as NotificationPermission;
-    const res = await Notification.requestPermission();
-    setPermission(res);
-    return res;
-  }, []);
+    try {
+      const res = await Notification.requestPermission();
+      setPermission(res);
+      return res;
+    } catch {
+      return permission;
+    }
+  }, [permission]);
 
   const dispatchAlert = useCallback(
     async (payload: Omit<LiveAlertNotification, 'id' | 'timestamp' | 'read'>) => {
@@ -56,30 +131,28 @@ export function usePushAlerts(enabled: boolean) {
         timestamp: new Date().toISOString(),
         read: false,
       };
-      setAlerts((prev) => [entry, ...prev].slice(0, 20));
 
-      if (enabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        try {
-          if ('serviceWorker' in navigator) {
-            const reg = await navigator.serviceWorker.ready;
-            if (reg && typeof reg.showNotification === 'function') {
-              await reg.showNotification(payload.title, {
-                body: payload.body,
-                icon: '/pwa-192x192.png',
-                badge: '/pwa-192x192.png',
-                tag: payload.matchId,
-              });
-              return entry;
-            }
-          }
-          new Notification(payload.title, {
-            body: payload.body,
-            icon: '/pwa-192x192.png',
-          });
-        } catch {
-          // Fallback silently to in-app alert feed if browser blocks SW notification in iframe
+      setAlerts((prev) => [entry, ...prev].slice(0, 30));
+
+      if (enabled) {
+        setLatestToast(entry);
+        if (toastTimerRef.current !== null) {
+          window.clearTimeout(toastTimerRef.current);
         }
+        toastTimerRef.current = window.setTimeout(() => {
+          setLatestToast((cur) => (cur?.id === entry.id ? null : cur));
+        }, 6500);
+
+        playNotificationTone();
+        try {
+          navigator.vibrate?.([100, 50, 100]);
+        } catch {
+          // ignore
+        }
+
+        await trySystemNotification(payload.title, payload.body, payload.matchId);
       }
+
       return entry;
     },
     [enabled],
@@ -93,6 +166,8 @@ export function usePushAlerts(enabled: boolean) {
     permission,
     alerts,
     unreadCount: alerts.filter((a) => !a.read).length,
+    latestToast,
+    dismissToast,
     requestPushPermission,
     dispatchAlert,
     markAllRead,

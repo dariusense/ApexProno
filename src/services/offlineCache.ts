@@ -41,11 +41,15 @@ export interface AlertSubscriptionItem {
 const LEGACY_KEYS = [
   'apexprono_cached_matches_v1',
   'apexprono_cached_matches_v2',
+  'apexprono_cached_matches_v3',
+  'apexprono_cached_sources_v3',
+  'apexprono_cached_paris_date_v3',
   'apexprono_cached_evals_v1',
   'apexprono_cached_analyses_v1',
   'apexprono_cached_rankings_v1',
   'apexprono_last_sync_v1',
   'apexprono_last_sync_v2',
+  'apexprono_last_sync_v3',
 ];
 
 try {
@@ -66,9 +70,9 @@ try {
 }
 
 const KEYS = {
-  MATCHES: 'apexprono_cached_matches_v3',
-  SOURCES: 'apexprono_cached_sources_v3',
-  PARIS_DATE: 'apexprono_cached_paris_date_v3',
+  MATCHES: 'apexprono_cached_matches_v4',
+  SOURCES: 'apexprono_cached_sources_v4',
+  PARIS_DATE: 'apexprono_cached_paris_date_v4',
   EVALUATIONS: 'apexprono_cached_evals_v2',
   ANALYSES: 'apexprono_cached_analyses_v2',
   MATCH_DETAILS: 'apexprono_cached_match_details_v1',
@@ -76,8 +80,9 @@ const KEYS = {
   PREFS: 'apexprono_user_prefs_v1',
   PICKS: 'apexprono_saved_picks_v1',
   ALERTS: 'apexprono_alert_subs_v1',
+  ALERTS_LOG: 'apexprono_alerts_feed_v2',
   FOLLOWED_MATCHES: 'apexprono_followed_matches_v1',
-  LAST_SYNC: 'apexprono_last_sync_v3',
+  LAST_SYNC: 'apexprono_last_sync_v4',
   LANGUAGE: 'apexprono_lang_v1',
 };
 
@@ -111,10 +116,15 @@ function writeJson<T>(key: string, val: T): void {
 export const offlineCache = {
   getMatches: (): SportsMatch[] => {
     const list = readJson<SportsMatch[]>(KEYS.MATCHES, []);
-    return Array.isArray(list) ? list.filter((m) => Boolean(m && m.matchDate)) : [];
+    return Array.isArray(list)
+      ? list.filter((m) => Boolean(m && m.matchDate && m.sport === 'football'))
+      : [];
   },
   saveMatches: (matches: SportsMatch[], sources: GroundingSource[] = [], parisDate = '') => {
-    writeJson(KEYS.MATCHES, matches);
+    writeJson(
+      KEYS.MATCHES,
+      matches.filter((m) => m.sport === 'football'),
+    );
     writeJson(KEYS.SOURCES, sources);
     if (parisDate) writeJson(KEYS.PARIS_DATE, parisDate);
     writeJson(KEYS.LAST_SYNC, new Date().toISOString());
@@ -164,14 +174,23 @@ export const offlineCache = {
 
   getPrefs: (): LocalUserPreferences => {
     const raw = readJson<Partial<LocalUserPreferences>>(KEYS.PREFS, DEFAULT_PREFS);
+    const favSports = Array.isArray(raw.favoriteSports)
+      ? raw.favoriteSports.filter((s): s is SportId => s === 'football')
+      : [];
     return {
       ...DEFAULT_PREFS,
       ...raw,
-      favoriteSports: Array.isArray(raw.favoriteSports) ? raw.favoriteSports : [],
+      favoriteSports: favSports,
       favoriteLeagues: Array.isArray(raw.favoriteLeagues) ? raw.favoriteLeagues : [],
+      // Never trust local storage for paid premium access
+      subscriptionTier: 'free',
     };
   },
-  savePrefs: (prefs: LocalUserPreferences) => writeJson(KEYS.PREFS, prefs),
+  savePrefs: (prefs: LocalUserPreferences) =>
+    writeJson(KEYS.PREFS, {
+      ...prefs,
+      subscriptionTier: 'free',
+    }),
 
   getLanguage: (): AppLanguage => {
     const raw = readJson<string>(KEYS.LANGUAGE, 'fr');
@@ -185,9 +204,44 @@ export const offlineCache = {
   getAlerts: (): Record<string, AlertSubscriptionItem> => readJson(KEYS.ALERTS, {}),
   saveAlerts: (alerts: Record<string, AlertSubscriptionItem>) => writeJson(KEYS.ALERTS, alerts),
 
+  getAlertsLog: (): Array<{
+    id: string;
+    matchId: string;
+    title: string;
+    body: string;
+    timestamp: string;
+    category: 'goal' | 'momentum' | 'odds_shift' | 'ai_signal';
+    read: boolean;
+  }> => {
+    const list = readJson<
+      Array<{
+        id: string;
+        matchId: string;
+        title: string;
+        body: string;
+        timestamp: string;
+        category: 'goal' | 'momentum' | 'odds_shift' | 'ai_signal';
+        read: boolean;
+      }>
+    >(KEYS.ALERTS_LOG, []);
+    return Array.isArray(list) ? list : [];
+  },
+  saveAlertsLog: (
+    logs: Array<{
+      id: string;
+      matchId: string;
+      title: string;
+      body: string;
+      timestamp: string;
+      category: 'goal' | 'momentum' | 'odds_shift' | 'ai_signal';
+      read: boolean;
+    }>,
+  ) => writeJson(KEYS.ALERTS_LOG, logs.slice(0, 30)),
+
   getFollowedMatchIds: (): string[] => {
     const raw = readJson<string[]>(KEYS.FOLLOWED_MATCHES, []);
     return Array.isArray(raw) ? raw : [];
   },
   saveFollowedMatchIds: (ids: string[]) => writeJson(KEYS.FOLLOWED_MATCHES, ids),
 };
+

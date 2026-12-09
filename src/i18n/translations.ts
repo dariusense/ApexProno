@@ -86,6 +86,16 @@ export interface UiStrings {
   autoRefreshLive: string;
   fullMatchStatsTitle: string;
   noLineupYet: string;
+  tabAllSections: string;
+  scorersAndCardsTitle: string;
+  scorersLabel: string;
+  bookedPlayersLabel: string;
+  noGoalsYet: string;
+  noCardsYet: string;
+  liveTickerTitle: string;
+  liveTickerUpcomingFallback: string;
+  liveTickerEmptyConfigured: string;
+  scrollHintLabel: string;
 }
 
 export const UI_TRANSLATIONS: Record<AppLanguage, UiStrings> = {
@@ -171,6 +181,16 @@ export const UI_TRANSLATIONS: Record<AppLanguage, UiStrings> = {
     autoRefreshLive: 'Suivi temps réel · 8 s',
     fullMatchStatsTitle: 'Statistiques complètes du match',
     noLineupYet: 'Les compositions officielles et effectifs complets sont publiés avant le coup d’envoi pour les compétitions couvertes.',
+    tabAllSections: 'Tout voir',
+    scorersAndCardsTitle: 'Buteurs & Joueurs avertis',
+    scorersLabel: 'Buteurs',
+    bookedPlayersLabel: 'Avertissements (Cartons)',
+    noGoalsYet: 'Aucun but marqué pour le moment.',
+    noCardsYet: 'Aucun joueur averti pour le moment.',
+    liveTickerTitle: 'Matchs en direct',
+    liveTickerUpcomingFallback: 'Matchs en direct (0)',
+    liveTickerEmptyConfigured: 'Aucun match en direct selon votre configuration enregistrée.',
+    scrollHintLabel: 'Glisser ↔',
   },
   en: {
     navPredictions: 'Predictions',
@@ -254,6 +274,16 @@ export const UI_TRANSLATIONS: Record<AppLanguage, UiStrings> = {
     autoRefreshLive: 'Live tracker · 8s',
     fullMatchStatsTitle: 'Full Match Statistics',
     noLineupYet: 'Official starting lineups and pre-match squads appear ahead of kickoff when published by the competition.',
+    tabAllSections: 'Full Match Hub',
+    scorersAndCardsTitle: 'Goalscorers & Cautioned Players',
+    scorersLabel: 'Scorers',
+    bookedPlayersLabel: 'Bookings (Cards)',
+    noGoalsYet: 'No goals scored yet.',
+    noCardsYet: 'No players booked yet.',
+    liveTickerTitle: 'Live Matches',
+    liveTickerUpcomingFallback: 'Live Matches (0)',
+    liveTickerEmptyConfigured: 'No live matches matching your saved configuration right now.',
+    scrollHintLabel: 'Swipe ↔',
   },
   es: {
     navPredictions: 'Pronósticos',
@@ -337,5 +367,15 @@ export const UI_TRANSLATIONS: Record<AppLanguage, UiStrings> = {
     autoRefreshLive: 'Seguimiento en vivo · 8s',
     fullMatchStatsTitle: 'Estadísticas completas',
     noLineupYet: 'Las alineaciones oficiales y convocatorias previas se publican antes del inicio.',
+    tabAllSections: 'Vista completa',
+    scorersAndCardsTitle: 'Goleadores y Amonestados',
+    scorersLabel: 'Goleadores',
+    bookedPlayersLabel: 'Amonestaciones (Tarjetas)',
+    noGoalsYet: 'Sin goles por el momento.',
+    noCardsYet: 'Ningún jugador amonestado.',
+    liveTickerTitle: 'Partidos en vivo',
+    liveTickerUpcomingFallback: 'Partidos en vivo (0)',
+    liveTickerEmptyConfigured: 'Ningún partido en vivo según tu configuración guardada.',
+    scrollHintLabel: 'Deslizar ↔',
   },
 };

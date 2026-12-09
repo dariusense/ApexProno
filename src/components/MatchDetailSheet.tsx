@@ -3,16 +3,13 @@ import {
   Activity,
   AlertCircle,
   Bell,
-  BookmarkCheck,
   BookmarkPlus,
   Check,
   Clock,
   Cpu,
   Crown,
-  Eye,
   History,
   Lock,
-  MessageSquare,
   Radio,
   RefreshCw,
   Shield,
@@ -38,9 +35,6 @@ import {
   type LocalUserPreferences,
 } from '../services/offlineCache';
 import { UI_TRANSLATIONS } from '../i18n/translations';
-import { MomentumChart } from './MomentumChart';
-
-type DetailSubTab = 'stats' | 'lineups' | 'form' | 'ai';
 
 interface MatchDetailSheetProps {
   match: SportsMatch | null;
@@ -129,6 +123,7 @@ const LineupCard: React.FC<{
   prematchLabel: string;
   startersLabel: string;
   substitutesLabel: string;
+  teamEvents?: MatchKeyEvent[];
 }> = ({
   lineup,
   fallbackTeamName,
@@ -136,6 +131,7 @@ const LineupCard: React.FC<{
   prematchLabel,
   startersLabel,
   substitutesLabel,
+  teamEvents = [],
 }) => {
   if (!lineup) {
     return (
@@ -147,6 +143,23 @@ const LineupCard: React.FC<{
       </div>
     );
   }
+
+  const findPlayerBadges = (playerName: string) => {
+    const clean = playerName.toLowerCase().trim();
+    const last = clean.split(/\s+/).at(-1) || clean;
+    if (!clean || last.length < 3) return { goals: 0, yellow: false, red: false };
+    let goals = 0;
+    let yellow = false;
+    let red = false;
+    for (const ev of teamEvents) {
+      const target = `${ev.playerName || ''} ${ev.detail || ''}`.toLowerCase();
+      if (!target.includes(clean) && !target.includes(last)) continue;
+      if (ev.type === 'goal') goals += 1;
+      if (ev.type === 'yellow') yellow = true;
+      if (ev.type === 'red') red = true;
+    }
+    return { goals, yellow, red };
+  };
 
   return (
     <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 space-y-3.5 min-w-0">
@@ -187,20 +200,43 @@ const LineupCard: React.FC<{
             {startersLabel} ({lineup.starters.length})
           </div>
           <div className="divide-y divide-white/5">
-            {lineup.starters.map((p, idx) => (
-              <div
-                key={`${p.name}_${idx}`}
-                className="py-1.5 flex items-center justify-between gap-2 text-xs"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-6 font-mono text-[11px] font-semibold text-emerald-400 tabular-nums shrink-0">
-                    {p.number ? `#${p.number}` : `${idx + 1}.`}
-                  </span>
-                  <span className="text-slate-100 font-medium truncate">{p.name}</span>
+            {lineup.starters.map((p, idx) => {
+              const badges = findPlayerBadges(p.name);
+              return (
+                <div
+                  key={`${p.name}_${idx}`}
+                  className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-6 font-mono text-[11px] font-semibold text-emerald-400 tabular-nums shrink-0">
+                      {p.number ? `#${p.number}` : `${idx + 1}.`}
+                    </span>
+                    <span className="text-slate-100 font-medium truncate">{p.name}</span>
+                    {badges.goals > 0 && (
+                      <span
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-bold shrink-0"
+                        title="Buteur"
+                      >
+                        ⚽{badges.goals > 1 ? `×${badges.goals}` : ''}
+                      </span>
+                    )}
+                    {badges.yellow && (
+                      <span
+                        className="w-2.5 h-3.5 rounded-[2px] bg-amber-400 shrink-0"
+                        title="Carton jaune"
+                      />
+                    )}
+                    {badges.red && (
+                      <span
+                        className="w-2.5 h-3.5 rounded-[2px] bg-rose-500 shrink-0"
+                        title="Carton rouge"
+                      />
+                    )}
+                  </div>
+                  <span className="text-[11px] text-slate-400 shrink-0">{p.position}</span>
                 </div>
-                <span className="text-[11px] text-slate-400 shrink-0">{p.position}</span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -211,20 +247,34 @@ const LineupCard: React.FC<{
             {substitutesLabel} ({lineup.substitutes.length})
           </div>
           <div className="divide-y divide-white/5">
-            {lineup.substitutes.map((p, idx) => (
-              <div
-                key={`sub_${p.name}_${idx}`}
-                className="py-1.5 flex items-center justify-between gap-2 text-xs"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-6 font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
-                    {p.number ? `#${p.number}` : '·'}
-                  </span>
-                  <span className="text-slate-300 truncate">{p.name}</span>
+            {lineup.substitutes.map((p, idx) => {
+              const badges = findPlayerBadges(p.name);
+              return (
+                <div
+                  key={`sub_${p.name}_${idx}`}
+                  className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-6 font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
+                      {p.number ? `#${p.number}` : '·'}
+                    </span>
+                    <span className="text-slate-300 truncate">{p.name}</span>
+                    {badges.goals > 0 && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-bold shrink-0">
+                        ⚽{badges.goals > 1 ? `×${badges.goals}` : ''}
+                      </span>
+                    )}
+                    {badges.yellow && (
+                      <span className="w-2.5 h-3.5 rounded-[2px] bg-amber-400 shrink-0" />
+                    )}
+                    {badges.red && (
+                      <span className="w-2.5 h-3.5 rounded-[2px] bg-rose-500 shrink-0" />
+                    )}
+                  </div>
+                  <span className="text-[11px] text-slate-500 shrink-0">{p.position}</span>
                 </div>
-                <span className="text-[11px] text-slate-500 shrink-0">{p.position}</span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -256,7 +306,6 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
 }) => {
   const t = UI_TRANSLATIONS[language];
   const [savedFeedback, setSavedFeedback] = useState(false);
-  const [subTab, setSubTab] = useState<DetailSubTab>('stats');
   const [mobileLineupSide, setMobileLineupSide] = useState<'home' | 'away'>('home');
   const [matchDetails, setMatchDetails] = useState<MatchDetailsPayload | null>(null);
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
@@ -264,7 +313,7 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
   const autoTriggeredRef = useRef<Set<string>>(new Set());
 
   const fetchDetails = useCallback(
-    async (manual = false) => {
+    async (manual = false, signal?: AbortSignal) => {
       if (!match || !isOnline || !match.espnSportPath || !match.espnEventId) {
         setIsLoadingDetails(false);
         return;
@@ -280,16 +329,23 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
       });
 
       try {
-        const resp = await fetch(`/api/matches/details?${qs.toString()}`, { cache: 'no-store' });
+        const resp = await fetch(`/api/matches/details?${qs.toString()}`, {
+          cache: 'no-store',
+          signal,
+        });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const payload = (await resp.json()) as MatchDetailsPayload;
+        const rawText = await resp.text();
+        const payload = JSON.parse(rawText) as MatchDetailsPayload;
+        if (signal?.aborted) return;
         setMatchDetails(payload);
         offlineCache.saveMatchDetails(payload);
       } catch {
-        // Keep cached details on transient errors
+        // Keep cached details on transient errors or aborted requests
       } finally {
-        setIsLoadingDetails(false);
-        setIsRefreshingLive(false);
+        if (!signal?.aborted) {
+          setIsLoadingDetails(false);
+          setIsRefreshingLive(false);
+        }
       }
     },
     [match, isOnline],
@@ -300,7 +356,6 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
       setMatchDetails(null);
       return;
     }
-    setSubTab('stats');
     setMobileLineupSide('home');
     const cached = offlineCache.getMatchDetails(match.id);
     setMatchDetails(cached || null);
@@ -308,15 +363,20 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
       setIsLoadingDetails(false);
       return;
     }
+    const controller = new AbortController();
     setIsLoadingDetails(!cached);
-    void fetchDetails(false);
+    void fetchDetails(false, controller.signal);
 
-    if (match.status === 'live' || isFollowingMatch) {
-      const id = window.setInterval(() => {
-        void fetchDetails(false);
+    let intervalId: number | undefined;
+    if (match.status === 'live' || match.status === 'upcoming' || isFollowingMatch) {
+      intervalId = window.setInterval(() => {
+        void fetchDetails(false, controller.signal);
       }, 8000);
-      return () => window.clearInterval(id);
     }
+    return () => {
+      controller.abort();
+      if (intervalId !== undefined) window.clearInterval(intervalId);
+    };
   }, [match?.id, match?.status, match?.espnSportPath, match?.espnEventId, isOnline, isFollowingMatch, fetchDetails]);
 
   useEffect(() => {
@@ -340,10 +400,22 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
     matchDetails?.liveAwayScore !== undefined ? matchDetails.liveAwayScore : match.awayScore;
   const liveTimeText = matchDetails?.liveStatusLabel || match.minuteOrTime;
 
-  const totalPoss = match.stats.possessionHome + match.stats.possessionAway || 100;
-  const totalXg = match.stats.xgHome + match.stats.xgAway || 1;
-  const totalShots = match.stats.shotsOnTargetHome + match.stats.shotsOnTargetAway || 1;
-  const totalDanger = match.stats.dangerAttacksHome + match.stats.dangerAttacksAway || 1;
+  const stats = match.stats || {
+    possessionHome: 50,
+    possessionAway: 50,
+    xgHome: 1,
+    xgAway: 1,
+    shotsOnTargetHome: 0,
+    shotsOnTargetAway: 0,
+    dangerAttacksHome: 0,
+    dangerAttacksAway: 0,
+    efficiencyIndexHome: 50,
+    efficiencyIndexAway: 50,
+  };
+  const totalPoss = stats.possessionHome + stats.possessionAway || 100;
+  const totalXg = stats.xgHome + stats.xgAway || 1;
+  const totalShots = stats.shotsOnTargetHome + stats.shotsOnTargetAway || 1;
+  const totalDanger = stats.dangerAttacksHome + stats.dangerAttacksAway || 1;
 
   const activeMarketLabel =
     evaluation?.recommendedMarketLabel || `${match.homeTeam} (${match.odds.home.toFixed(2)})`;
@@ -395,6 +467,22 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
   const hasLineups = Boolean(matchDetails?.homeLineup || matchDetails?.awayLineup);
   const hasEvents = Boolean(matchDetails?.keyEvents && matchDetails.keyEvents.length > 0);
 
+  const allEvents = matchDetails?.keyEvents || [];
+  const homeGoalEvents = allEvents.filter((e) => e.type === 'goal' && e.teamSide === 'home');
+  const awayGoalEvents = allEvents.filter((e) => e.type === 'goal' && e.teamSide === 'away');
+  const neutralGoalEvents = allEvents.filter((e) => e.type === 'goal' && e.teamSide === 'neutral');
+  const homeCardEvents = allEvents.filter(
+    (e) => (e.type === 'yellow' || e.type === 'red') && e.teamSide === 'home',
+  );
+  const awayCardEvents = allEvents.filter(
+    (e) => (e.type === 'yellow' || e.type === 'red') && e.teamSide === 'away',
+  );
+  const neutralCardEvents = allEvents.filter(
+    (e) => (e.type === 'yellow' || e.type === 'red') && e.teamSide === 'neutral',
+  );
+  const homeTeamEvents = allEvents.filter((e) => e.teamSide === 'home');
+  const awayTeamEvents = allEvents.filter((e) => e.teamSide === 'away');
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end lg:items-center justify-center bg-black/75 backdrop-blur-sm"
@@ -402,7 +490,7 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
       aria-modal="true"
       aria-label={`Détails du match ${match.homeTeam} contre ${match.awayTeam}`}
     >
-      <div className="w-full max-w-full lg:max-w-3xl max-h-[94dvh] bg-[#131a26] border-t lg:border border-white/10 rounded-t-3xl lg:rounded-3xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-full lg:max-w-4xl max-h-[95dvh] bg-[#131a26] border-t lg:border border-white/10 rounded-t-3xl lg:rounded-3xl flex flex-col overflow-hidden">
         {/* Drag handle mobile */}
         <div className="lg:hidden pt-3 pb-1 flex justify-center">
           <div className="w-10 h-1.5 rounded-full bg-slate-700" />
@@ -445,41 +533,12 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums shrink-0">{liveTimeText}</span>
             </div>
-            <h2 className="font-display text-xl sm:text-2xl font-bold text-white truncate mt-0.5">
+            <h2 className="font-display text-lg sm:text-2xl font-bold text-white truncate mt-0.5">
               {match.homeTeam} vs {match.awayTeam}
             </h2>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {onToggleFollowMatch && (
-              <button
-                type="button"
-                onClick={() => onToggleFollowMatch(match)}
-                aria-label={isFollowingMatch ? t.followingMatch : t.followMatch}
-                className={`min-h-[44px] px-2.5 sm:px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                  isFollowingMatch
-                    ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
-                    : 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
-                }`}
-              >
-                {isFollowingMatch ? (
-                  <BookmarkCheck className="w-4 h-4 text-emerald-400" />
-                ) : (
-                  <Eye className="w-4 h-4 text-emerald-400" />
-                )}
-                <span className="hidden sm:inline">
-                  {isFollowingMatch ? t.followingMatch : t.followMatch}
-                </span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onShareToChat(match)}
-              className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-white/10 bg-white/5 text-slate-300 hover:text-white hover:bg-white/10 text-xs font-medium flex items-center justify-center transition-colors"
-              aria-label="Partager dans le chat"
-            >
-              <MessageSquare className="w-4 h-4" />
-            </button>
             <button
               type="button"
               onClick={() => onToggleAlert(match)}
@@ -503,40 +562,124 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
           </div>
         </div>
 
-        {/* Sub-Tabs Navigation */}
-        <div className="px-4 sm:px-5 py-2 border-b border-white/10 bg-[#0b0f17]/70 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {(
-            [
-              { id: 'stats', label: t.tabLiveStats, icon: Activity },
-              { id: 'lineups', label: t.tabLineups, icon: Shield },
-              { id: 'form', label: t.tabFormH2H, icon: Users },
-              { id: 'ai', label: t.tabAiDecision, icon: Cpu },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = subTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setSubTab(tab.id)}
-                className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'bg-white/5 text-slate-300 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+          {/* SECTION 1 (FIRST ON OPEN): AI CALIBRATED DECISION ENGINE */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Cpu className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-semibold text-white">
+                  Moteur de Décision Calibré (IA)
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={isEvaluating || !isOnline}
+                onClick={() => onRunDecision(match)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-xs hover:bg-emerald-400 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                {isEvaluating
+                  ? 'Calcul calibré...'
+                  : evaluation
+                    ? 'Recalculer'
+                    : 'Évaluer avec l’IA'}
+              </button>
+            </div>
+
+            {evaluation ? (
+              <div className="bg-[#0b0f17] border border-emerald-500/25 rounded-2xl p-4 space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <div className="text-[11px] text-slate-400">Value Bet détectée</div>
+                    <div
+                      className={`text-sm font-semibold mt-0.5 tabular-nums ${
+                        evaluation.isValueBet ? 'text-emerald-400' : 'text-amber-300'
+                      }`}
+                    >
+                      {evaluation.isValueBet ? 'Oui' : 'Neutre'} · {evaluation.valueBetProb}%
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-400">Indice Fiabilité</div>
+                    <div className="text-sm font-semibold text-white font-mono tabular-nums mt-0.5">
+                      {evaluation.confidenceNormalized}% ({evaluation.confidenceScore}/4)
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-400">Volatilité Live</div>
+                    <div className="text-sm font-semibold text-slate-200 font-mono tabular-nums mt-0.5">
+                      {evaluation.volatilityNormalized}% ({evaluation.volatilityScore}/3)
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-400">
+                      Mise Kelly ({prefs.riskProfile})
+                    </div>
+                    <div className="text-sm font-semibold text-emerald-400 font-mono tabular-nums mt-0.5">
+                      {evaluation.kellyStakePct}% ({suggestedStakeEur} €)
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-white/10 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-400">Marché optimal recommandé</span>
+                    <span className="font-semibold text-emerald-300">
+                      {evaluation.recommendedMarketLabel}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {evaluation.confidenceLabel}
+                  </p>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2">
+                    {Object.entries(evaluation.marketProbabilities)
+                      .sort(([, a], [, b]) => b - a)
+                      .slice(0, 3)
+                      .map(([k, prob]) => (
+                        <div
+                          key={k}
+                          className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs flex items-center justify-between gap-2"
+                        >
+                          <span className="text-slate-300 truncate">
+                            {MARKET_LABELS_FR[k] || k}
+                          </span>
+                          <span className="font-mono font-semibold text-white tabular-nums shrink-0">
+                            {Math.round(prob * 100)}%
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              </div>
+            ) : isEvaluating ? (
+              <div className="bg-[#0b0f17] border border-emerald-500/20 rounded-2xl p-4 space-y-2.5 animate-pulse">
+                <div className="text-xs font-medium text-emerald-300">
+                  Calibrage statistique en cours sur {match.homeTeam} vs {match.awayTeam}...
+                </div>
+                <div className="h-4 w-3/4 rounded bg-white/5" />
+                <div className="h-3 w-1/2 rounded bg-white/5" />
+              </div>
+            ) : (
+              <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 text-xs text-slate-400 leading-relaxed">
+                Appuyez sur « Évaluer avec l’IA » pour croiser les xG, la forme récente et les
+                cotes en direct avec votre profil{' '}
+                <strong className="text-slate-200">{prefs.riskProfile}</strong>.
+              </div>
+            )}
+          </section>
+
           {/* Scoreboard Summary */}
           <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 space-y-3">
+            {/* Fix 1: liveTimeText centered pill above Home / VS / Away block */}
+            <div className="flex justify-center">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-mono font-semibold text-emerald-300 tabular-nums">
+                {match.status === 'live' && <Radio className="w-3 h-3 text-emerald-400" />}
+                <span>{liveTimeText}</span>
+              </span>
+            </div>
+
             <div className="flex items-center justify-between gap-3">
               <div className="flex-1 text-left min-w-0">
                 <div className="text-sm font-semibold text-white truncate">{match.homeTeam}</div>
@@ -549,9 +692,6 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                   {match.status === 'live' || match.status === 'finished'
                     ? `${liveHomeScore} - ${liveAwayScore}`
                     : 'VS'}
-                </div>
-                <div className="text-[11px] font-mono text-emerald-400 mt-0.5 tabular-nums">
-                  {liveTimeText}
                 </div>
                 {ranking && (
                   <div className="text-[10px] font-mono text-slate-400 mt-0.5 tabular-nums">
@@ -567,7 +707,7 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
               </div>
             </div>
 
-            {(match.status === 'live' || isFollowingMatch || isOnline) && (
+            {(match.status === 'live' || match.status === 'upcoming' || isFollowingMatch || isOnline) && (
               <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2 text-[11px] text-slate-400">
                 <div className="flex items-center gap-1.5 min-w-0 truncate">
                   {match.status === 'live' || isFollowingMatch ? (
@@ -609,6 +749,136 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
             )}
           </div>
 
+          {/* Dedicated Goalscorers & Cautioned Players Section */}
+          {(match.status === 'live' || match.status === 'finished' || allEvents.length > 0) && (
+            <section className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                <h3 className="text-sm font-semibold text-white">{t.scorersAndCardsTitle}</h3>
+                {isLoadingDetails && (
+                  <span className="text-[11px] text-slate-400">Synchronisation...</span>
+                )}
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4 text-xs">
+                {/* Home & Neutral Scorers + Cards */}
+                <div className="space-y-2.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-400 truncate">
+                    {match.homeTeam}
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] text-slate-400 font-medium">{t.scorersLabel}</div>
+                    {homeGoalEvents.length > 0 ? (
+                      homeGoalEvents.map((ev, idx) => (
+                        <div
+                          key={`hg_${idx}`}
+                          className="flex items-center gap-2 text-slate-100"
+                        >
+                          <span className="font-mono font-bold text-emerald-400 tabular-nums w-8 shrink-0">
+                            {ev.minute || '·'}
+                          </span>
+                          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                          <span className="truncate">
+                            {ev.playerName || ev.detail.replace(/^But\s*·\s*/i, '')}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-[11px] text-slate-500">{t.noGoalsYet}</div>
+                    )}
+                  </div>
+                  <div className="space-y-1.5 pt-1">
+                    <div className="text-[11px] text-slate-400 font-medium">
+                      {t.bookedPlayersLabel}
+                    </div>
+                    {homeCardEvents.length > 0 ? (
+                      homeCardEvents.map((ev, idx) => (
+                        <div
+                          key={`hc_${idx}`}
+                          className="flex items-center gap-2 text-slate-200"
+                        >
+                          <span className="font-mono font-semibold text-slate-400 tabular-nums w-8 shrink-0">
+                            {ev.minute || '·'}
+                          </span>
+                          {renderEventIcon(ev.type)}
+                          <span className="truncate">
+                            {ev.playerName || ev.detail.replace(/^Carton (?:jaune|rouge)\s*·\s*/i, '')}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-[11px] text-slate-500">{t.noCardsYet}</div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Away Scorers + Cards */}
+                <div className="space-y-2.5 sm:border-l sm:border-white/10 sm:pl-4">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-300 truncate">
+                    {match.awayTeam}
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] text-slate-400 font-medium">{t.scorersLabel}</div>
+                    {awayGoalEvents.length > 0 ? (
+                      awayGoalEvents.map((ev, idx) => (
+                        <div
+                          key={`ag_${idx}`}
+                          className="flex items-center gap-2 text-slate-100"
+                        >
+                          <span className="font-mono font-bold text-emerald-400 tabular-nums w-8 shrink-0">
+                            {ev.minute || '·'}
+                          </span>
+                          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                          <span className="truncate">
+                            {ev.playerName || ev.detail.replace(/^But\s*·\s*/i, '')}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-[11px] text-slate-500">{t.noGoalsYet}</div>
+                    )}
+                  </div>
+                  <div className="space-y-1.5 pt-1">
+                    <div className="text-[11px] text-slate-400 font-medium">
+                      {t.bookedPlayersLabel}
+                    </div>
+                    {awayCardEvents.length > 0 ? (
+                      awayCardEvents.map((ev, idx) => (
+                        <div
+                          key={`ac_${idx}`}
+                          className="flex items-center gap-2 text-slate-200"
+                        >
+                          <span className="font-mono font-semibold text-slate-400 tabular-nums w-8 shrink-0">
+                            {ev.minute || '·'}
+                          </span>
+                          {renderEventIcon(ev.type)}
+                          <span className="truncate">
+                            {ev.playerName || ev.detail.replace(/^Carton (?:jaune|rouge)\s*·\s*/i, '')}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-[11px] text-slate-500">{t.noCardsYet}</div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {(neutralGoalEvents.length > 0 || neutralCardEvents.length > 0) && (
+                <div className="pt-2 border-t border-white/10 space-y-1 text-xs">
+                  {[...neutralGoalEvents, ...neutralCardEvents].map((ev, idx) => (
+                    <div key={`neu_${idx}`} className="flex items-center gap-2 text-slate-200">
+                      <span className="font-mono text-emerald-400 tabular-nums w-8 shrink-0">
+                        {ev.minute || '·'}
+                      </span>
+                      {renderEventIcon(ev.type)}
+                      <span className="truncate">{ev.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
           {!isOnline && (
             <div className="flex items-center gap-3 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
               <WifiOff className="w-4 h-4 shrink-0 text-amber-400" />
@@ -625,9 +895,8 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
             </div>
           )}
 
-          {/* TAB 1: LIVE & FULL MATCH STATS */}
-          {subTab === 'stats' && (
-            <div className="space-y-5">
+          {/* SECTION 2: LIVE & FULL MATCH STATS */}
+          <div className="space-y-5">
               <section className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -655,29 +924,29 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                   <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 space-y-3.5">
                     <StatBarRow
                       label="Possession / Contrôle"
-                      homeVal={`${match.stats.possessionHome}%`}
-                      awayVal={`${match.stats.possessionAway}%`}
-                      homePct={(match.stats.possessionHome / totalPoss) * 100}
+                      homeVal={`${stats.possessionHome}%`}
+                      awayVal={`${stats.possessionAway}%`}
+                      homePct={(stats.possessionHome / totalPoss) * 100}
                     />
                     <StatBarRow
                       label={
                         match.sport === 'football' ? 'Expected Goals (xG)' : 'Projection Offensive'
                       }
-                      homeVal={match.stats.xgHome}
-                      awayVal={match.stats.xgAway}
-                      homePct={(match.stats.xgHome / totalXg) * 100}
+                      homeVal={stats.xgHome}
+                      awayVal={stats.xgAway}
+                      homePct={(stats.xgHome / totalXg) * 100}
                     />
                     <StatBarRow
                       label="Actions / Tirs cadrés"
-                      homeVal={match.stats.shotsOnTargetHome}
-                      awayVal={match.stats.shotsOnTargetAway}
-                      homePct={(match.stats.shotsOnTargetHome / totalShots) * 100}
+                      homeVal={stats.shotsOnTargetHome}
+                      awayVal={stats.shotsOnTargetAway}
+                      homePct={(stats.shotsOnTargetHome / totalShots) * 100}
                     />
                     <StatBarRow
                       label="Attaques dangereuses"
-                      homeVal={match.stats.dangerAttacksHome}
-                      awayVal={match.stats.dangerAttacksAway}
-                      homePct={(match.stats.dangerAttacksHome / totalDanger) * 100}
+                      homeVal={stats.dangerAttacksHome}
+                      awayVal={stats.dangerAttacksAway}
+                      homePct={(stats.dangerAttacksHome / totalDanger) * 100}
                     />
                   </div>
                 )}
@@ -716,24 +985,10 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                 </section>
               )}
 
-              <MomentumChart
-                data={match.momentumSeries}
-                homeShort={match.homeShort}
-                awayShort={match.awayShort}
-              />
+          </div>
 
-              <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 text-xs text-slate-300 leading-relaxed space-y-1.5">
-                <p>
-                  <span className="text-slate-400 font-medium">Lecture tactique : </span>
-                  {match.tacticalContext}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: LINEUPS (OFFICIAL & PRE-MATCH SQUADS) */}
-          {subTab === 'lineups' && (
-            <div className="space-y-4">
+          {/* SECTION 3: LINEUPS (OFFICIAL & PRE-MATCH SQUADS) */}
+          <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Shield className="w-4 h-4 text-emerald-400" />
@@ -795,6 +1050,7 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                         prematchLabel={t.prematchLineup}
                         startersLabel={t.startersLabel}
                         substitutesLabel={t.substitutesLabel}
+                        teamEvents={homeTeamEvents}
                       />
                     ) : (
                       <LineupCard
@@ -804,6 +1060,7 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                         prematchLabel={t.prematchLineup}
                         startersLabel={t.startersLabel}
                         substitutesLabel={t.substitutesLabel}
+                        teamEvents={awayTeamEvents}
                       />
                     )}
                   </div>
@@ -817,6 +1074,7 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                       prematchLabel={t.prematchLineup}
                       startersLabel={t.startersLabel}
                       substitutesLabel={t.substitutesLabel}
+                      teamEvents={homeTeamEvents}
                     />
                     <LineupCard
                       lineup={matchDetails?.awayLineup}
@@ -825,16 +1083,15 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                       prematchLabel={t.prematchLineup}
                       startersLabel={t.startersLabel}
                       substitutesLabel={t.substitutesLabel}
+                      teamEvents={awayTeamEvents}
                     />
                   </div>
                 </>
               )}
-            </div>
-          )}
+          </div>
 
-          {/* TAB 3: FORM STATE, INDIVIDUAL TEAM STATS & H2H */}
-          {subTab === 'form' && (
-            <div className="space-y-5">
+          {/* SECTION 4: FORM STATE, INDIVIDUAL TEAM STATS & H2H */}
+          <div className="space-y-5">
               <section className="space-y-3">
                 <div className="flex items-center gap-2">
                   <Users className="w-4 h-4 text-emerald-400" />
@@ -976,206 +1233,96 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                   )}
                 </div>
               </section>
-            </div>
-          )}
+          </div>
 
-          {/* TAB 4: AI CALIBRATED DECISION & DEEP ANALYSIS */}
-          {subTab === 'ai' && (
-            <div className="space-y-5">
-              <section className="space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <Cpu className="w-4 h-4 text-emerald-400" />
-                    <h3 className="text-sm font-semibold text-white">
-                      Moteur de Décision Calibré (IA)
-                    </h3>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isEvaluating || !isOnline}
-                    onClick={() => onRunDecision(match)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-xs hover:bg-emerald-400 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    {isEvaluating
-                      ? 'Calcul calibré...'
-                      : evaluation
-                        ? 'Recalculer'
-                        : 'Évaluer avec l’IA'}
-                  </button>
+          {/* SECTION 5: DEEP ALGORITHMIC ANALYSIS */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-semibold text-white">
+                  Analyse Algorithmique Personnalisée
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={isAnalyzing || !isOnline}
+                onClick={() => onRunDeepAnalysis(match)}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-white/15 bg-white/5 text-white font-medium text-xs hover:bg-white/10 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                {isAnalyzing
+                  ? 'Synthèse en cours...'
+                  : analysis
+                    ? 'Actualiser'
+                    : 'Générer l’analyse'}
+              </button>
+            </div>
+
+            {analysis ? (
+              <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 space-y-3">
+                <h4 className="text-sm font-semibold text-emerald-300">{analysis.headline}</h4>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {analysis.tacticalSummary}
+                </p>
+                <ul className="space-y-1.5 text-xs text-slate-300">
+                  {analysis.keyStatisticalDrivers.map((driver, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="font-mono text-emerald-400 shrink-0">0{i + 1}.</span>
+                      <span>{driver}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="pt-2 border-t border-white/10 text-xs space-y-1.5">
+                  <p className="text-slate-300">
+                    <strong className="text-white">Signal live à surveiller : </strong>
+                    {analysis.liveTriggerWatch}
+                  </p>
+                  <p className="text-slate-300">
+                    <strong className="text-white">Gestion de mise : </strong>
+                    {analysis.riskAdjustedRecommendation}
+                  </p>
                 </div>
 
-                {evaluation ? (
-                  <div className="bg-[#0b0f17] border border-emerald-500/25 rounded-2xl p-4 space-y-4">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      <div>
-                        <div className="text-[11px] text-slate-400">Value Bet détectée</div>
-                        <div
-                          className={`text-sm font-semibold mt-0.5 tabular-nums ${
-                            evaluation.isValueBet ? 'text-emerald-400' : 'text-amber-300'
-                          }`}
-                        >
-                          {evaluation.isValueBet ? 'Oui' : 'Neutre'} · {evaluation.valueBetProb}%
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-slate-400">Indice Fiabilité</div>
-                        <div className="text-sm font-semibold text-white font-mono tabular-nums mt-0.5">
-                          {evaluation.confidenceNormalized}% ({evaluation.confidenceScore}/4)
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-slate-400">Volatilité Live</div>
-                        <div className="text-sm font-semibold text-slate-200 font-mono tabular-nums mt-0.5">
-                          {evaluation.volatilityNormalized}% ({evaluation.volatilityScore}/3)
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-slate-400">
-                          Mise Kelly ({prefs.riskProfile})
-                        </div>
-                        <div className="text-sm font-semibold text-emerald-400 font-mono tabular-nums mt-0.5">
-                          {evaluation.kellyStakePct}% ({suggestedStakeEur} €)
-                        </div>
-                      </div>
+                {isPremium && analysis.premiumExpertStrategy ? (
+                  <div className="mt-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-1">
+                    <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+                      <Crown className="w-3.5 h-3.5" />
+                      <span>Stratégie Exclusive Pro Élite</span>
                     </div>
-
-                    <div className="pt-3 border-t border-white/10 space-y-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-slate-400">Marché optimal recommandé</span>
-                        <span className="font-semibold text-emerald-300">
-                          {evaluation.recommendedMarketLabel}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-300 leading-relaxed">
-                        {evaluation.confidenceLabel}
-                      </p>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2">
-                        {Object.entries(evaluation.marketProbabilities)
-                          .sort(([, a], [, b]) => b - a)
-                          .slice(0, 3)
-                          .map(([k, prob]) => (
-                            <div
-                              key={k}
-                              className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs flex items-center justify-between gap-2"
-                            >
-                              <span className="text-slate-300 truncate">
-                                {MARKET_LABELS_FR[k] || k}
-                              </span>
-                              <span className="font-mono font-semibold text-white tabular-nums shrink-0">
-                                {Math.round(prob * 100)}%
-                              </span>
-                            </div>
-                          ))}
-                      </div>
-                    </div>
+                    <p className="leading-relaxed">{analysis.premiumExpertStrategy}</p>
                   </div>
-                ) : isEvaluating ? (
-                  <div className="bg-[#0b0f17] border border-emerald-500/20 rounded-2xl p-4 space-y-2.5 animate-pulse">
-                    <div className="text-xs font-medium text-emerald-300">
-                      Calibrage statistique en cours sur {match.homeTeam} vs {match.awayTeam}...
-                    </div>
-                    <div className="h-4 w-3/4 rounded bg-white/5" />
-                    <div className="h-3 w-1/2 rounded bg-white/5" />
-                  </div>
-                ) : (
-                  <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 text-xs text-slate-400 leading-relaxed">
-                    Appuyez sur « Évaluer avec l’IA » pour croiser les xG, la forme récente et les
-                    cotes en direct avec votre profil{' '}
-                    <strong className="text-slate-200">{prefs.riskProfile}</strong>.
-                  </div>
-                )}
-              </section>
-
-              <section className="space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <TrendingUp className="w-4 h-4 text-emerald-400" />
-                    <h3 className="text-sm font-semibold text-white">
-                      Analyse Algorithmique Personnalisée
-                    </h3>
-                  </div>
+                ) : !isPremium ? (
                   <button
                     type="button"
-                    disabled={isAnalyzing || !isOnline}
-                    onClick={() => onRunDeepAnalysis(match)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl border border-white/15 bg-white/5 text-white font-medium text-xs hover:bg-white/10 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                    onClick={onOpenPremium}
+                    className="w-full min-h-[44px] mt-1 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-medium flex items-center justify-between hover:bg-amber-500/15 transition-colors"
                   >
-                    {isAnalyzing
-                      ? 'Synthèse en cours...'
-                      : analysis
-                        ? 'Actualiser'
-                        : 'Générer l’analyse'}
+                    <span className="flex items-center gap-2">
+                      <Lock className="w-3.5 h-3.5" />
+                      Débloquer la stratégie de couverture Pro Élite
+                    </span>
+                    <span className="underline shrink-0">Passer Premium</span>
                   </button>
+                ) : null}
+              </div>
+            ) : isAnalyzing ? (
+              <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 space-y-2.5 animate-pulse">
+                <div className="text-xs font-medium text-emerald-300">
+                  Synthèse tactique et données H2H en cours...
                 </div>
-
-                {analysis ? (
-                  <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 space-y-3">
-                    <h4 className="text-sm font-semibold text-emerald-300">{analysis.headline}</h4>
-                    <p className="text-xs text-slate-300 leading-relaxed">
-                      {analysis.tacticalSummary}
-                    </p>
-                    <ul className="space-y-1.5 text-xs text-slate-300">
-                      {analysis.keyStatisticalDrivers.map((driver, i) => (
-                        <li key={i} className="flex items-start gap-2">
-                          <span className="font-mono text-emerald-400 shrink-0">0{i + 1}.</span>
-                          <span>{driver}</span>
-                        </li>
-                      ))}
-                    </ul>
-                    <div className="pt-2 border-t border-white/10 text-xs space-y-1.5">
-                      <p className="text-slate-300">
-                        <strong className="text-white">Signal live à surveiller : </strong>
-                        {analysis.liveTriggerWatch}
-                      </p>
-                      <p className="text-slate-300">
-                        <strong className="text-white">Gestion de mise : </strong>
-                        {analysis.riskAdjustedRecommendation}
-                      </p>
-                    </div>
-
-                    {isPremium && analysis.premiumExpertStrategy ? (
-                      <div className="mt-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-1">
-                        <div className="flex items-center gap-1.5 font-semibold text-amber-300">
-                          <Crown className="w-3.5 h-3.5" />
-                          <span>Stratégie Exclusive Pro Élite</span>
-                        </div>
-                        <p className="leading-relaxed">{analysis.premiumExpertStrategy}</p>
-                      </div>
-                    ) : !isPremium ? (
-                      <button
-                        type="button"
-                        onClick={onOpenPremium}
-                        className="w-full min-h-[44px] mt-1 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-medium flex items-center justify-between hover:bg-amber-500/15 transition-colors"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Lock className="w-3.5 h-3.5" />
-                          Débloquer la stratégie de couverture Pro Élite
-                        </span>
-                        <span className="underline shrink-0">Passer Premium</span>
-                      </button>
-                    ) : null}
-                  </div>
-                ) : isAnalyzing ? (
-                  <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 space-y-2.5 animate-pulse">
-                    <div className="text-xs font-medium text-emerald-300">
-                      Synthèse tactique et données H2H en cours...
-                    </div>
-                    <div className="h-4 w-4/5 rounded bg-white/5" />
-                    <div className="h-3 w-2/3 rounded bg-white/5" />
-                  </div>
+                <div className="h-4 w-4/5 rounded bg-white/5" />
+                <div className="h-3 w-2/3 rounded bg-white/5" />
+              </div>
+            ) : (
+              <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 text-xs text-slate-400 leading-relaxed">
+                {apiError ? (
+                  <span className="text-rose-300">{apiError}</span>
                 ) : (
-                  <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 text-xs text-slate-400 leading-relaxed">
-                    {apiError ? (
-                      <span className="text-rose-300">{apiError}</span>
-                    ) : (
-                      'Appuyez sur « Générer l’analyse » pour obtenir la lecture tactique complète avec les statistiques récentes et H2H.'
-                    )}
-                  </div>
+                  'Appuyez sur « Générer l’analyse » pour obtenir la lecture tactique complète avec les statistiques récentes et H2H.'
                 )}
-              </section>
-            </div>
-          )}
+              </div>
+            )}
+          </section>
         </div>
 
         {/* Fixed Bottom Action CTA */}

@@ -212,6 +212,7 @@ service cloud.firestore {
         && isOwner(userId)
         && isValidUserProfile(incoming())
         && incoming().uid == userId
+        && incoming().subscriptionTier == 'free'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -220,15 +221,10 @@ service cloud.firestore {
         && isValidUserProfile(incoming())
         && incoming().uid == existing().uid
         && incoming().email == existing().email
+        && incoming().subscriptionTier == existing().subscriptionTier
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && (
-          // Action: Update Preferences & Profile
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'riskProfile', 'favoriteSports', 'favoriteLeagues', 'bankroll', 'pushAlertsEnabled', 'updatedAt'])
-          ||
-          // Action: Update Subscription Tier
-          incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionTier', 'updatedAt'])
-        );
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'riskProfile', 'favoriteSports', 'favoriteLeagues', 'bankroll', 'pushAlertsEnabled', 'updatedAt']);
 
       allow delete: if false;
 

@@ -246,7 +246,7 @@ function buildEspnFeedList(): EspnFeedConfig[] {
   const dayPlus4 = days[4];
 
   return [
-    // Coupes d'Europe & Grands Championnats prioritaires (aujourd'hui -> J+4)
+    // Coupes d'Europe (J0..J+4)
     {
       url: `https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.champions/scoreboard?dates=${today}`,
       espnPath: 'soccer/uefa.champions',
@@ -264,6 +264,22 @@ function buildEspnFeedList(): EspnFeedConfig[] {
       country: 'Europe',
     },
     {
+      url: `https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.europa/scoreboard?dates=${today}`,
+      espnPath: 'soccer/uefa.europa',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Ligue Europa',
+      country: 'Europe',
+    },
+    {
+      url: `https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.europa/scoreboard?dates=${tomorrow}`,
+      espnPath: 'soccer/uefa.europa',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Ligue Europa',
+      country: 'Europe',
+    },
+    {
       url: `https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.europa/scoreboard?dates=${dayPlus2}`,
       espnPath: 'soccer/uefa.europa',
       sport: 'football',
@@ -272,7 +288,33 @@ function buildEspnFeedList(): EspnFeedConfig[] {
       country: 'Europe',
     },
     {
+      url: `https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.europa.conf/scoreboard?dates=${today}`,
+      espnPath: 'soccer/uefa.europa.conf',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Ligue Conférence',
+      country: 'Europe',
+    },
+    {
+      url: `https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.europa.conf/scoreboard?dates=${dayPlus2}`,
+      espnPath: 'soccer/uefa.europa.conf',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Ligue Conférence',
+      country: 'Europe',
+    },
+
+    // Top 5 Championnats Européens (direct + calendrier J-1..J+4)
+    {
       url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/scoreboard',
+      espnPath: 'soccer/fra.1',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Ligue 1 McDonald’s',
+      country: 'France',
+    },
+    {
+      url: `https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/scoreboard?dates=${dayPlus3}`,
       espnPath: 'soccer/fra.1',
       sport: 'football',
       category: 'club',
@@ -296,12 +338,28 @@ function buildEspnFeedList(): EspnFeedConfig[] {
       country: 'Angleterre',
     },
     {
+      url: `https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?dates=${dayPlus3}`,
+      espnPath: 'soccer/eng.1',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Premier League',
+      country: 'Angleterre',
+    },
+    {
       url: `https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?dates=${dayPlus4}`,
       espnPath: 'soccer/eng.1',
       sport: 'football',
       category: 'club',
       leagueFr: 'Premier League',
       country: 'Angleterre',
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/esp.1/scoreboard',
+      espnPath: 'soccer/esp.1',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'LaLiga',
+      country: 'Espagne',
     },
     {
       url: `https://site.api.espn.com/apis/site/v2/sports/soccer/esp.1/scoreboard?dates=${dayPlus4}`,
@@ -312,12 +370,28 @@ function buildEspnFeedList(): EspnFeedConfig[] {
       country: 'Espagne',
     },
     {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/ita.1/scoreboard',
+      espnPath: 'soccer/ita.1',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Serie A',
+      country: 'Italie',
+    },
+    {
       url: `https://site.api.espn.com/apis/site/v2/sports/soccer/ita.1/scoreboard?dates=${dayPlus4}`,
       espnPath: 'soccer/ita.1',
       sport: 'football',
       category: 'club',
       leagueFr: 'Serie A',
       country: 'Italie',
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/ger.1/scoreboard',
+      espnPath: 'soccer/ger.1',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Bundesliga',
+      country: 'Allemagne',
     },
     {
       url: `https://site.api.espn.com/apis/site/v2/sports/soccer/ger.1/scoreboard?dates=${dayPlus4}`,
@@ -328,80 +402,22 @@ function buildEspnFeedList(): EspnFeedConfig[] {
       country: 'Allemagne',
     },
 
-    // Football — Matchs Amicaux & Internationaux
+    // Autres Grands Championnats Européens & Mondiaux
     {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/fifa.friendly/scoreboard',
-      espnPath: 'soccer/fifa.friendly',
-      sport: 'football',
-      category: 'friendly',
-      leagueFr: 'Matchs Amicaux Internationaux',
-      country: 'International',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/fifa.friendly.w/scoreboard',
-      espnPath: 'soccer/fifa.friendly.w',
-      sport: 'football',
-      category: 'friendly',
-      leagueFr: 'Amicaux Internationaux (F)',
-      country: 'International',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.nations/scoreboard',
-      espnPath: 'soccer/uefa.nations',
-      sport: 'football',
-      category: 'international',
-      leagueFr: 'UEFA Nations League',
-      country: 'Europe',
-    },
-
-    // Football — Direct mondial & ligues matinales / 2e divisions / internationales
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard',
-      espnPath: 'soccer/all',
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/por.1/scoreboard',
+      espnPath: 'soccer/por.1',
       sport: 'football',
       category: 'club',
-      leagueFr: 'Championnats Mondiaux',
-      country: 'International',
+      leagueFr: 'Liga Portugal',
+      country: 'Portugal',
     },
     {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/afc.champions/scoreboard',
-      espnPath: 'soccer/afc.champions',
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/ned.1/scoreboard',
+      espnPath: 'soccer/ned.1',
       sport: 'football',
       category: 'club',
-      leagueFr: 'AFC Champions League',
-      country: 'Asie',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/afc.cup/scoreboard',
-      espnPath: 'soccer/afc.cup',
-      sport: 'football',
-      category: 'club',
-      leagueFr: 'AFC Cup',
-      country: 'Asie',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/aus.1/scoreboard',
-      espnPath: 'soccer/aus.1',
-      sport: 'football',
-      category: 'club',
-      leagueFr: 'A-League Men',
-      country: 'Australie',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/ind.1/scoreboard',
-      espnPath: 'soccer/ind.1',
-      sport: 'football',
-      category: 'club',
-      leagueFr: 'Indian Super League',
-      country: 'Inde',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/ind.2/scoreboard',
-      espnPath: 'soccer/ind.2',
-      sport: 'football',
-      category: 'club',
-      leagueFr: 'Indian Football League',
-      country: 'Inde',
+      leagueFr: 'Eredivisie',
+      country: 'Pays-Bas',
     },
     {
       url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.2/scoreboard',
@@ -412,20 +428,20 @@ function buildEspnFeedList(): EspnFeedConfig[] {
       country: 'Angleterre',
     },
     {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/fra.2/scoreboard',
+      espnPath: 'soccer/fra.2',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Ligue 2 BKT',
+      country: 'France',
+    },
+    {
       url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/ita.2/scoreboard',
       espnPath: 'soccer/ita.2',
       sport: 'football',
       category: 'club',
       leagueFr: 'Serie B',
       country: 'Italie',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/esp.w.1/scoreboard',
-      espnPath: 'soccer/esp.w.1',
-      sport: 'football',
-      category: 'club',
-      leagueFr: 'Liga F (Espagne)',
-      country: 'Espagne',
     },
     {
       url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/tur.1/scoreboard',
@@ -444,23 +460,41 @@ function buildEspnFeedList(): EspnFeedConfig[] {
       country: 'Arabie Saoudite',
     },
     {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/jpn.1/scoreboard',
-      espnPath: 'soccer/jpn.1',
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/afc.champions/scoreboard',
+      espnPath: 'soccer/afc.champions',
       sport: 'football',
       category: 'club',
-      leagueFr: 'J1 League',
-      country: 'Japon',
+      leagueFr: 'AFC Champions League',
+      country: 'Asie',
     },
     {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/chn.1/scoreboard',
-      espnPath: 'soccer/chn.1',
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/aus.1/scoreboard',
+      espnPath: 'soccer/aus.1',
       sport: 'football',
       category: 'club',
-      leagueFr: 'Chinese Super League',
-      country: 'Chine',
+      leagueFr: 'A-League Men',
+      country: 'Australie',
     },
 
-    // Football — Flux Mondiaux Multi-Championnats (hier + 4 jours à venir : J0..J+4)
+    // Football — Matchs Amicaux & Internationaux
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/fifa.friendly/scoreboard',
+      espnPath: 'soccer/fifa.friendly',
+      sport: 'football',
+      category: 'friendly',
+      leagueFr: 'Matchs Amicaux Internationaux',
+      country: 'International',
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.nations/scoreboard',
+      espnPath: 'soccer/uefa.nations',
+      sport: 'football',
+      category: 'international',
+      leagueFr: 'UEFA Nations League',
+      country: 'Europe',
+    },
+
+    // Football — Flux Mondiaux Multi-Championnats (J-1..J+4)
     {
       url: `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${yesterday}`,
       espnPath: 'soccer/all',
@@ -507,124 +541,6 @@ function buildEspnFeedList(): EspnFeedConfig[] {
       sport: 'football',
       category: 'club',
       leagueFr: 'Championnats Mondiaux',
-      country: 'International',
-    },
-
-    // Basketball — NBA (J-1 .. J+3), NBL & NCAA H/F
-    {
-      url: `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${yesterday}`,
-      espnPath: 'basketball/nba',
-      sport: 'basketball',
-      category: 'club',
-      leagueFr: 'NBA Saison Régulière',
-      country: 'USA',
-    },
-    {
-      url: `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${today}`,
-      espnPath: 'basketball/nba',
-      sport: 'basketball',
-      category: 'club',
-      leagueFr: 'NBA Saison Régulière',
-      country: 'USA',
-    },
-    {
-      url: `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${tomorrow}`,
-      espnPath: 'basketball/nba',
-      sport: 'basketball',
-      category: 'club',
-      leagueFr: 'NBA Saison Régulière',
-      country: 'USA',
-    },
-    {
-      url: `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${dayPlus2}`,
-      espnPath: 'basketball/nba',
-      sport: 'basketball',
-      category: 'club',
-      leagueFr: 'NBA Saison Régulière',
-      country: 'USA',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/basketball/nbl/scoreboard',
-      espnPath: 'basketball/nbl',
-      sport: 'basketball',
-      category: 'club',
-      leagueFr: 'NBL Australie',
-      country: 'Australie',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/basketball/euroleague/scoreboard',
-      espnPath: 'basketball/euroleague',
-      sport: 'basketball',
-      category: 'club',
-      leagueFr: 'EuroLeague',
-      country: 'Europe',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard',
-      espnPath: 'basketball/mens-college-basketball',
-      sport: 'basketball',
-      category: 'club',
-      leagueFr: 'NCAA Basketball (H)',
-      country: 'USA',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/basketball/womens-college-basketball/scoreboard',
-      espnPath: 'basketball/womens-college-basketball',
-      sport: 'basketball',
-      category: 'club',
-      leagueFr: 'NCAA Basketball (F)',
-      country: 'USA',
-    },
-
-    // Tennis — ATP & WTA
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/tennis/atp/scoreboard',
-      espnPath: 'tennis/atp',
-      sport: 'tennis',
-      category: 'international',
-      leagueFr: 'ATP Tour',
-      country: 'International',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/tennis/wta/scoreboard',
-      espnPath: 'tennis/wta',
-      sport: 'tennis',
-      category: 'international',
-      leagueFr: 'WTA Tour',
-      country: 'International',
-    },
-
-    // Rugby — Clubs & Test-Matchs Internationaux
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/rugby/271937/scoreboard',
-      espnPath: 'rugby/271937',
-      sport: 'rugby',
-      category: 'club',
-      leagueFr: 'Champions Cup',
-      country: 'Europe',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/rugby/270559/scoreboard',
-      espnPath: 'rugby/270559',
-      sport: 'rugby',
-      category: 'club',
-      leagueFr: 'Top 14',
-      country: 'France',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/rugby/270557/scoreboard',
-      espnPath: 'rugby/270557',
-      sport: 'rugby',
-      category: 'club',
-      leagueFr: 'United Rugby Championship',
-      country: 'Europe',
-    },
-    {
-      url: 'https://site.api.espn.com/apis/site/v2/sports/rugby/289234/scoreboard',
-      espnPath: 'rugby/289234',
-      sport: 'rugby',
-      category: 'international',
-      leagueFr: 'Test-Matchs Internationaux Rugby',
       country: 'International',
     },
   ];
@@ -769,12 +685,51 @@ const MARQUEE_TEAMS = [
   'germany',
 ];
 
+function isMajorFootballLeague(leagueName: string): boolean {
+  const lg = leagueName.toLowerCase();
+  return (
+    lg.includes('champions') ||
+    lg.includes('europa') ||
+    lg.includes('conférence') ||
+    lg.includes('conference') ||
+    lg.includes('premier league') ||
+    lg.includes('ligue 1') ||
+    lg.includes('laliga') ||
+    lg.includes('serie a') ||
+    lg.includes('bundesliga') ||
+    lg.includes('liga portugal') ||
+    lg.includes('eredivisie') ||
+    lg.includes('championship') ||
+    lg.includes('ligue 2') ||
+    lg.includes('serie b') ||
+    lg.includes('süper lig') ||
+    lg.includes('super lig') ||
+    lg.includes('saudi pro league') ||
+    lg.includes('nations league') ||
+    lg.includes('world cup') ||
+    lg.includes('coupe du monde') ||
+    lg.includes('euro ') ||
+    lg.includes('amicaux') ||
+    lg.includes('internationales') ||
+    lg.includes('libertadores') ||
+    lg.includes('afc champions')
+  );
+}
+
+function isLowAnalyzabilityFixture(homeTeam: string, awayTeam: string, leagueName: string): boolean {
+  const txt = `${homeTeam} ${awayTeam} ${leagueName}`.toLowerCase();
+  return /\b(u17|u18|u19|u20|u21|u23|reserve|reserves|amateur|regional|women's u|academy|youth)\b/i.test(
+    txt,
+  );
+}
+
 function computeMatchTrendingScore(params: {
   status: SportsMatch['status'];
   leagueName: string;
   homeTeam: string;
   awayTeam: string;
   hasRealOdds: boolean;
+  oddsSpread?: number;
   matchDate: string;
   todayIso: string;
   tomorrowIso: string;
@@ -782,41 +737,45 @@ function computeMatchTrendingScore(params: {
 }): number {
   let score = 0;
   if (params.status === 'live') score += 1000;
-  else if (params.status === 'upcoming') score += 20;
+  else if (params.status === 'upcoming') score += 25;
 
   const lg = params.leagueName.toLowerCase();
-  if (lg.includes('champions')) score += 65;
-  else if (lg.includes('europa')) score += 52;
+  if (lg.includes('champions')) score += 90;
+  else if (lg.includes('europa') || lg.includes('conférence') || lg.includes('conference')) score += 78;
   else if (
     lg.includes('premier league') ||
     lg.includes('ligue 1') ||
     lg.includes('laliga') ||
     lg.includes('serie a') ||
-    lg.includes('bundesliga') ||
-    lg.includes('nba')
+    lg.includes('bundesliga')
+  ) {
+    score += 72;
+  } else if (
+    lg.includes('liga portugal') ||
+    lg.includes('eredivisie') ||
+    lg.includes('championship') ||
+    lg.includes('süper lig') ||
+    lg.includes('saudi pro league') ||
+    lg.includes('amicaux') ||
+    lg.includes('nations') ||
+    lg.includes('internationales')
   ) {
     score += 48;
-  } else if (
-    lg.includes('top 14') ||
-    lg.includes('champions cup') ||
-    lg.includes('atp') ||
-    lg.includes('wta') ||
-    lg.includes('amicaux') ||
-    lg.includes('nations')
-  ) {
+  } else if (isMajorFootballLeague(params.leagueName)) {
     score += 36;
   }
 
   const pair = `${params.homeTeam} ${params.awayTeam}`.toLowerCase();
   const marqueeHits = MARQUEE_TEAMS.filter((t) => pair.includes(t)).length;
-  score += Math.min(50, marqueeHits * 22);
+  score += Math.min(60, marqueeHits * 24);
 
-  if (params.hasRealOdds) score += 14;
-  if (params.category === 'friendly' || params.category === 'international') score += 10;
+  if (params.hasRealOdds) score += 22;
+  if ((params.oddsSpread ?? 0) >= 12) score += 14;
+  if (params.category === 'friendly' || params.category === 'international') score += 12;
 
   if (params.status === 'upcoming') {
-    if (params.matchDate === params.todayIso) score += 16;
-    else if (params.matchDate === params.tomorrowIso) score += 10;
+    if (params.matchDate === params.todayIso) score += 18;
+    else if (params.matchDate === params.tomorrowIso) score += 12;
   }
 
   return score;
@@ -1032,6 +991,7 @@ function mapEspnCompetitionToMatch(
     homeTeam,
     awayTeam,
     hasRealOdds: Boolean(realHomeDec),
+    oddsSpread: Math.abs(pHome - pAway),
     matchDate,
     todayIso,
     tomorrowIso,
@@ -1163,7 +1123,7 @@ function buildMatchDedupKey(m: SportsMatch): string {
 async function fetch365ScoresLiveFeed(todayIso: string, tomorrowIso: string): Promise<SportsMatch[]> {
   try {
     const resp = await fetch(
-      'https://webws.365scores.com/web/games/allscores/?appTypeId=5&langId=1&timezoneName=Europe/Paris&sports=1,2,3&onlyLiveGames=true',
+      'https://webws.365scores.com/web/games/allscores/?appTypeId=5&langId=1&timezoneName=Europe/Paris&sports=1&onlyLiveGames=true',
       {
         headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
         signal: AbortSignal.timeout(5500),
@@ -1375,16 +1335,6 @@ async function fetchLiveScoreLiveFeed(todayIso: string, tomorrowIso: string): Pr
       url: 'https://prod-public-api.livescore.com/v1/api/app/live/soccer/2.00',
       sport: 'football',
       lsPath: 'soccer',
-    },
-    {
-      url: 'https://prod-public-api.livescore.com/v1/api/app/live/basketball/2.00',
-      sport: 'basketball',
-      lsPath: 'basketball',
-    },
-    {
-      url: 'https://prod-public-api.livescore.com/v1/api/app/live/tennis/2.00',
-      sport: 'tennis',
-      lsPath: 'tennis',
     },
   ];
 
@@ -1668,29 +1618,54 @@ async function fetchRealTimeMatchesFromSportsFeed(forceRefresh = false): Promise
       registerMatch(m);
     }
 
-    const allCollected = Array.from(byId.values());
+    const allCollected = Array.from(byId.values()).filter(
+      (m) => m.sport === 'football' && !isLowAnalyzabilityFixture(m.homeTeam, m.awayTeam, m.league),
+    );
     if (allCollected.length === 0) {
-      throw new Error('Aucun match officiel disponible depuis le flux sportif en direct.');
+      throw new Error('Aucun match de football officiel disponible depuis le flux en direct.');
     }
+
+    const isAnalyzablePick = (m: SportsMatch) =>
+      isMajorFootballLeague(m.league) ||
+      (m.trendingScore ?? 0) >= 60 ||
+      Math.abs(m.aiBaselineWinProb.home - m.aiBaselineWinProb.away) >= 12 ||
+      m.aiBaselineWinProb.home >= 52 ||
+      m.aiBaselineWinProb.away >= 48;
+
+    const analyzablePool = allCollected.filter(isAnalyzablePick);
+    const workingPool = analyzablePool.length >= 12 ? analyzablePool : allCollected;
 
     const livePool = allCollected
       .filter((m) => m.status === 'live')
-      .sort((a, b) => (b.trendingScore || 0) - (a.trendingScore || 0));
+      .sort((a, b) => {
+        const aMajor = isMajorFootballLeague(a.league) ? 1 : 0;
+        const bMajor = isMajorFootballLeague(b.league) ? 1 : 0;
+        if (aMajor !== bMajor) return bMajor - aMajor;
+        return (b.trendingScore || 0) - (a.trendingScore || 0);
+      });
 
-    const finishedPool = allCollected
+    const finishedPool = workingPool
       .filter((m) => m.status === 'finished')
       .sort((a, b) => {
+        const aMajor = isMajorFootballLeague(a.league) ? 1 : 0;
+        const bMajor = isMajorFootballLeague(b.league) ? 1 : 0;
+        if (aMajor !== bMajor) return bMajor - aMajor;
         const d = b.matchDate.localeCompare(a.matchDate);
         if (d !== 0) return d;
         return (b.trendingScore || 0) - (a.trendingScore || 0);
       });
 
-    const upcomingPool = allCollected
+    const upcomingPool = workingPool
       .filter((m) => m.status === 'upcoming')
-      .sort((a, b) => (b.trendingScore || 0) - (a.trendingScore || 0));
+      .sort((a, b) => {
+        const aMajor = isMajorFootballLeague(a.league) ? 1 : 0;
+        const bMajor = isMajorFootballLeague(b.league) ? 1 : 0;
+        if (aMajor !== bMajor) return bMajor - aMajor;
+        return (b.trendingScore || 0) - (a.trendingScore || 0);
+      });
 
-    // Balanced selection up to 90 fixtures spanning live worldwide + today + 4 full days ahead
-    const MAX_MATCHES = 90;
+    // Football-only selection prioritizing Major Championships & high-analyzability matches (up to 85 fixtures)
+    const MAX_MATCHES = 85;
     const selected: SportsMatch[] = [];
     const seenIds = new Set<string>();
     const leagueCounts = new Map<string, number>();
@@ -1703,70 +1678,53 @@ async function fetchRealTimeMatchesFromSportsFeed(forceRefresh = false): Promise
       return true;
     };
 
-    // 1. ALL live matches worldwide first (never capped)
-    for (const m of livePool) {
+    // 1. Live football matches (major leagues + top analyzable live games first, cap amateur feed clutter at 18 live)
+    const majorOrKnownLive = livePool.filter((m) => isMajorFootballLeague(m.league) || isAnalyzablePick(m));
+    const liveToInclude = majorOrKnownLive.length > 0 ? majorOrKnownLive.slice(0, 20) : livePool.slice(0, 12);
+    for (const m of liveToInclude) {
       pushMatch(m);
     }
 
-    // 1b. Earliest upcoming matches today (for immediate live-window visibility)
+    // 1b. Earliest upcoming major football matches today
     const earliestToday = upcomingPool
       .filter((m) => m.matchDate === today.isoDate)
       .sort((a, b) => a.minuteOrTime.localeCompare(b.minuteOrTime));
-    for (const m of earliestToday.slice(0, 6)) {
+    for (const m of earliestToday.slice(0, 8)) {
       pushMatch(m);
     }
 
-    // 2. Top trending upcoming matches per day across Today + 4 days ahead (days 0..4)
+    // 2. Top trending major football matches per day across Today + 4 days ahead (days 0..4)
     const fiveDayWindow = [0, 1, 2, 3, 4].map((offset) => getParisDateInfo(offset).isoDate);
     for (const dayIso of fiveDayWindow) {
       const dayTrending = upcomingPool.filter((m) => m.matchDate === dayIso);
       let addedForDay = 0;
       for (const m of dayTrending) {
-        if (addedForDay >= 9 || selected.length >= MAX_MATCHES) break;
-        if ((leagueCounts.get(m.league) || 0) < 6 && pushMatch(m)) {
+        if (addedForDay >= 10 || selected.length >= MAX_MATCHES) break;
+        if ((leagueCounts.get(m.league) || 0) < 8 && pushMatch(m)) {
           addedForDay += 1;
         }
       }
     }
 
-    // 3. Ensure Friendlies, International, Tennis, Basketball, Rugby diversity
+    // 3. International & Friendly football fixtures
     const footballFriendlyAndIntl = [...upcomingPool, ...finishedPool].filter(
-      (m) => m.sport !== 'tennis' && (m.category === 'friendly' || m.category === 'international'),
+      (m) => m.category === 'friendly' || m.category === 'international',
     );
-    for (const m of footballFriendlyAndIntl.slice(0, 6)) {
+    for (const m of footballFriendlyAndIntl.slice(0, 8)) {
       pushMatch(m);
     }
 
-    const tennisAll = [...upcomingPool, ...finishedPool].filter((m) => m.sport === 'tennis');
-    const tennisCounts = new Map<string, number>();
-    for (const m of tennisAll) {
-      const c = tennisCounts.get(m.espnSportPath || 'tennis') || 0;
-      if (c < 3 && pushMatch(m)) {
-        tennisCounts.set(m.espnSportPath || 'tennis', c + 1);
-      }
-    }
-
-    const basketAll = [...upcomingPool, ...finishedPool].filter((m) => m.sport === 'basketball');
-    for (const m of basketAll.slice(0, 5)) {
-      pushMatch(m);
-    }
-
-    const rugbyAll = [...upcomingPool, ...finishedPool].filter((m) => m.sport === 'rugby');
-    for (const m of rugbyAll.slice(0, 5)) {
-      pushMatch(m);
-    }
-
-    // 4. Recent finished matches (up to 14 finished total, prioritizing top leagues)
+    // 4. Recent finished football matches (major leagues prioritized)
     let finishedAdded = selected.filter((m) => m.status === 'finished').length;
     for (const m of finishedPool) {
       if (finishedAdded >= 14 || selected.length >= MAX_MATCHES) break;
       const count = leagueCounts.get(m.league) || 0;
-      if (count < 3 && pushMatch(m)) {
+      if (count < 4 && pushMatch(m)) {
         finishedAdded += 1;
       }
     }
 
-    // 5. Fill remaining slots by highest trendingScore
+    // 5. Fill remaining slots by highest major-league & analyzability score
     for (const m of upcomingPool) {
       if (selected.length >= MAX_MATCHES) break;
       pushMatch(m);
@@ -1774,9 +1732,9 @@ async function fetchRealTimeMatchesFromSportsFeed(forceRefresh = false): Promise
 
     const serverTime = new Date().toISOString();
     const sources: GroundingSource[] = [
-      { title: 'ESPN Live Football, Amicaux & Coupes', url: 'https://www.espn.com/soccer/scoreboard' },
-      { title: '365Scores Live Mondial (Multi-Sports)', url: 'https://www.365scores.com' },
-      { title: 'LiveScore Direct Temps Réel', url: 'https://www.livescore.com' },
+      { title: 'ESPN Live Football · Grands Championnats', url: 'https://www.espn.com/soccer/scoreboard' },
+      { title: '365Scores Football Direct', url: 'https://www.365scores.com' },
+      { title: 'LiveScore Football Temps Réel', url: 'https://www.livescore.com' },
     ];
 
     cachedLiveFeed = {
@@ -2236,29 +2194,112 @@ async function fetchLiveScoreLineupsAndIncidents(
     for (const halfEvents of Object.values(incData.Incs)) {
       if (!Array.isArray(halfEvents)) continue;
       for (const ev of halfEvents) {
-        const it = Number(ev.IT);
         const nm = Number(ev.Nm);
         const side: 'home' | 'away' | 'neutral' = nm === 1 ? 'home' : nm === 2 ? 'away' : 'neutral';
         const minute = ev.Min ? `${ev.Min}'` : '';
-        const playerName = String(ev.Pn || '').trim();
-        let type: MatchKeyEvent['type'] = 'info';
-        let detail = playerName || 'Fait de jeu';
-        if (it === 36 || it === 37 || it === 39 || it === 41) {
-          type = 'goal';
-          detail = `But${playerName ? ` · ${playerName}` : ''}`;
-        } else if (it === 43) {
-          type = 'yellow';
-          detail = `Carton jaune${playerName ? ` · ${playerName}` : ''}`;
-        } else if (it === 44 || it === 45) {
-          type = 'red';
-          detail = `Carton rouge${playerName ? ` · ${playerName}` : ''}`;
-        } else if (it === 62 || it === 63) {
-          type = 'sub';
-          const evInList = Array.isArray(ev.In) ? (ev.In as Record<string, unknown>[]) : [];
-          const outName = String(evInList[0]?.Pn || ev.Pn || '');
-          detail = `Remplacement${outName ? ` · ${outName}` : ''}`;
+
+        // Handle grouped LiveScore sub-incidents (e.g. Goal IT:36 + Assist IT:63 in ev.Incs[])
+        if (Array.isArray(ev.Incs) && ev.Incs.length > 0) {
+          const subIncs = ev.Incs as Record<string, unknown>[];
+          const goalSub = subIncs.find((s) => {
+            const sit = Number(s.IT);
+            return sit === 36 || sit === 37 || sit === 39 || sit === 41;
+          });
+          if (goalSub) {
+            const scorer = String(goalSub.Pn || ev.Pn || '').trim();
+            const assistSub = subIncs.find((s) => Number(s.IT) === 63);
+            const assistName = String(assistSub?.Pn || '').trim();
+            const git = Number(goalSub.IT);
+            const goalTag = git === 37 ? ' (Pén.)' : git === 39 ? ' (CSC)' : '';
+            const detail = `But${scorer ? ` · ${scorer}` : ''}${goalTag}${assistName ? ` (Passe : ${assistName})` : ''}`;
+            keyEvents.push({
+              minute: goalSub.Min ? `${goalSub.Min}'` : minute,
+              type: 'goal',
+              teamSide:
+                Number(goalSub.Nm) === 1 ? 'home' : Number(goalSub.Nm) === 2 ? 'away' : side,
+              playerName: scorer || undefined,
+              detail,
+            });
+            continue;
+          }
+
+          for (const sub of subIncs) {
+            const sit = Number(sub.IT);
+            const subSide: 'home' | 'away' | 'neutral' =
+              Number(sub.Nm) === 1 ? 'home' : Number(sub.Nm) === 2 ? 'away' : side;
+            const subMin = sub.Min ? `${sub.Min}'` : minute;
+            const subPlayer = String(sub.Pn || '').trim();
+            if (sit === 43) {
+              keyEvents.push({
+                minute: subMin,
+                type: 'yellow',
+                teamSide: subSide,
+                playerName: subPlayer || undefined,
+                detail: `Carton jaune${subPlayer ? ` · ${subPlayer}` : ''}`,
+              });
+            } else if (sit === 44 || sit === 45) {
+              keyEvents.push({
+                minute: subMin,
+                type: 'red',
+                teamSide: subSide,
+                playerName: subPlayer || undefined,
+                detail: `Carton rouge${subPlayer ? ` · ${subPlayer}` : ''}`,
+              });
+            } else if (sit === 62 || sit === 64 || sit === 65) {
+              const evInList = Array.isArray(sub.In) ? (sub.In as Record<string, unknown>[]) : [];
+              const inName = String(evInList[0]?.Pn || subPlayer || '').trim();
+              if (inName) {
+                keyEvents.push({
+                  minute: subMin,
+                  type: 'sub',
+                  teamSide: subSide,
+                  playerName: inName,
+                  detail: `Remplacement · ${inName}`,
+                });
+              }
+            }
+          }
+          continue;
         }
-        keyEvents.push({ minute, type, teamSide: side, playerName, detail });
+
+        const it = Number(ev.IT);
+        const playerName = String(ev.Pn || '').trim();
+        if (it === 36 || it === 37 || it === 39 || it === 41) {
+          const goalTag = it === 37 ? ' (Pén.)' : it === 39 ? ' (CSC)' : '';
+          keyEvents.push({
+            minute,
+            type: 'goal',
+            teamSide: side,
+            playerName: playerName || undefined,
+            detail: `But${playerName ? ` · ${playerName}` : ''}${goalTag}`,
+          });
+        } else if (it === 43) {
+          keyEvents.push({
+            minute,
+            type: 'yellow',
+            teamSide: side,
+            playerName: playerName || undefined,
+            detail: `Carton jaune${playerName ? ` · ${playerName}` : ''}`,
+          });
+        } else if (it === 44 || it === 45) {
+          keyEvents.push({
+            minute,
+            type: 'red',
+            teamSide: side,
+            playerName: playerName || undefined,
+            detail: `Carton rouge${playerName ? ` · ${playerName}` : ''}`,
+          });
+        } else if (it === 62 || it === 64 || it === 65) {
+          const evInList = Array.isArray(ev.In) ? (ev.In as Record<string, unknown>[]) : [];
+          const inName = String(evInList[0]?.Pn || playerName || '').trim();
+          keyEvents.push({
+            minute,
+            type: 'sub',
+            teamSide: side,
+            playerName: inName || undefined,
+            detail: `Remplacement${inName ? ` · ${inName}` : ''}`,
+          });
+        }
       }
     }
   }
@@ -2529,13 +2570,63 @@ async function fetchAndCacheMatchDetails(params: {
       ? `${gameTimeDisp} (${statusTxt})`
       : gameTimeDisp || statusTxt;
 
+    // Build key events (Goals, Yellow/Red Cards, Subs): prioritize LiveScore incidents, fallback to 365Scores game.events
+    const extracted365Events: MatchKeyEvent[] = [];
+    const memberNameById = new Map<number, string>();
+    for (const mem of (game.members as Record<string, unknown>[]) || []) {
+      if (typeof mem.id === 'number' && typeof mem.name === 'string') {
+        memberNameById.set(mem.id, mem.name.trim());
+      }
+    }
+    for (const ev of (game.events as Record<string, unknown>[]) || []) {
+      const evTypeObj = (ev.eventType || {}) as Record<string, unknown>;
+      const evTypeName = String(evTypeObj.name || evTypeObj.shortName || '').toLowerCase();
+      const evTypeId = Number(evTypeObj.id || 0);
+      const pid = Number(ev.playerId || 0);
+      const playerName = memberNameById.get(pid) || String(ev.playerName || '').trim();
+      const cid = Number(ev.competitorId || 0);
+      const side: 'home' | 'away' | 'neutral' =
+        cid === homeId ? 'home' : cid === awayId ? 'away' : 'neutral';
+      const minDisp = ev.gameTimeDisplay
+        ? String(ev.gameTimeDisplay)
+        : ev.gameTime
+          ? `${ev.gameTime}'`
+          : '';
+      let type: MatchKeyEvent['type'] = 'info';
+      let detail = playerName || evTypeName || 'Fait de jeu';
+      if (evTypeId === 1 || evTypeName.includes('goal') || evTypeName.includes('penalty scored')) {
+        type = 'goal';
+        detail = `But${playerName ? ` · ${playerName}` : ''}`;
+      } else if (evTypeId === 2 || evTypeName.includes('yellow')) {
+        type = 'yellow';
+        detail = `Carton jaune${playerName ? ` · ${playerName}` : ''}`;
+      } else if (evTypeId === 3 || evTypeName.includes('red')) {
+        type = 'red';
+        detail = `Carton rouge${playerName ? ` · ${playerName}` : ''}`;
+      } else if (evTypeId === 1000 || evTypeName.includes('substit')) {
+        type = 'sub';
+        detail = `Remplacement${playerName ? ` · ${playerName}` : ''}`;
+      } else {
+        continue;
+      }
+      extracted365Events.push({
+        minute: minDisp,
+        type,
+        teamSide: side,
+        playerName: playerName || undefined,
+        detail,
+      });
+    }
+
+    const finalKeyEvents = lsExtra.keyEvents.length > 0 ? lsExtra.keyEvents : extracted365Events;
+
     const payload: MatchDetailsPayload = {
       matchId: matchId || eventId,
       liveStatusLabel,
       liveHomeScore: Math.max(0, Math.round(Number(homeC.score) || 0)),
       liveAwayScore: Math.max(0, Math.round(Number(awayC.score) || 0)),
       matchStatsComparison,
-      keyEvents: lsExtra.keyEvents,
+      keyEvents: finalKeyEvents,
       homeLineup: lsExtra.homeLineup,
       awayLineup: lsExtra.awayLineup,
       h2hSummary: predSummary
@@ -2724,14 +2815,19 @@ async function fetchAndCacheMatchDetails(params: {
     }
   }
 
-  // Pre-match or cross-source lineup enrichment (LiveScore confirmed XI OR ESPN team roster squad)
+  // Pre-match or cross-source lineup & key events enrichment (LiveScore confirmed XI + incidents OR ESPN roster squad)
   const isFootballPath = sportPath.startsWith('soccer/');
-  if ((!homeLineup || !awayLineup) && isFootballPath) {
-    const lsEid = await findLiveScoreEid('soccer', homeTeam, awayTeam, todayEspn);
-    if (lsEid) {
-      const lsExtra = await fetchLiveScoreLineupsAndIncidents('soccer', lsEid, homeTeam, awayTeam);
-      if (!homeLineup && lsExtra.homeLineup) homeLineup = lsExtra.homeLineup;
-      if (!awayLineup && lsExtra.awayLineup) awayLineup = lsExtra.awayLineup;
+  let lsCrossKeyEvents: MatchKeyEvent[] = [];
+  if (isFootballPath) {
+    const hasSummaryEvents = Array.isArray(summary.keyEvents) && summary.keyEvents.length > 0;
+    if (!homeLineup || !awayLineup || !hasSummaryEvents) {
+      const lsEid = await findLiveScoreEid('soccer', homeTeam, awayTeam, todayEspn);
+      if (lsEid) {
+        const lsExtra = await fetchLiveScoreLineupsAndIncidents('soccer', lsEid, homeTeam, awayTeam);
+        if (!homeLineup && lsExtra.homeLineup) homeLineup = lsExtra.homeLineup;
+        if (!awayLineup && lsExtra.awayLineup) awayLineup = lsExtra.awayLineup;
+        lsCrossKeyEvents = lsExtra.keyEvents;
+      }
     }
     if (!homeLineup || !awayLineup) {
       const [hSquad, aSquad] = await Promise.all([
@@ -2743,10 +2839,10 @@ async function fetchAndCacheMatchDetails(params: {
     }
   }
 
-  // Extract Key Events (Goals, Cards, Substitutions)
+  // Extract Key Events (Goals, Yellow/Red Cards, Substitutions)
   const keyEvents: MatchKeyEvent[] = [];
   if (Array.isArray(summary.keyEvents)) {
-    for (const ev of (summary.keyEvents as Record<string, unknown>[]).slice(0, 24)) {
+    for (const ev of (summary.keyEvents as Record<string, unknown>[]).slice(0, 32)) {
       const evType = String((ev.type as Record<string, unknown> | undefined)?.text || '').toLowerCase();
       const clock = String((ev.clock as Record<string, unknown> | undefined)?.displayValue || '').trim();
       const text = String(ev.text || '').trim();
@@ -2762,7 +2858,12 @@ async function fetchAndCacheMatchDetails(params: {
       else if (evType.includes('substitution')) type = 'sub';
 
       const parts = Array.isArray(ev.participants) ? (ev.participants as Record<string, unknown>[]) : [];
-      const athName = String((parts[0]?.athlete as Record<string, unknown> | undefined)?.displayName || '');
+      let athName = String((parts[0]?.athlete as Record<string, unknown> | undefined)?.displayName || '').trim();
+      if (!athName && text) {
+        const dotMatch = text.match(/\.\s*([^(]+?)\s*\(/);
+        const cardMatch = text.match(/^([^()]+?)\s*\([^)]+\)\s*(?:is shown|yellow|red)/i);
+        athName = (dotMatch?.[1] || cardMatch?.[1] || '').trim();
+      }
       keyEvents.push({
         minute: clock,
         type,
@@ -2771,6 +2872,9 @@ async function fetchAndCacheMatchDetails(params: {
         detail: text || evType,
       });
     }
+  }
+  if (keyEvents.length === 0 && lsCrossKeyEvents.length > 0) {
+    keyEvents.push(...lsCrossKeyEvents);
   }
 
   // Extract H2H meetings from seasonseries or headToHeadGames
@@ -3216,19 +3320,21 @@ function buildQuantitativeAnalysisFromRealData(params: {
 
 app.post('/api/predictions/analyze', async (req, res) => {
   try {
-    const { match, userProfile, isPremium } = req.body as {
+    const { match, userProfile } = req.body as {
       match?: SportsMatch;
       userProfile?: { riskProfile?: RiskProfile; bankroll?: number };
-      isPremium?: boolean;
     };
 
     if (!match || !match.id) {
       return res.status(400).json({ error: 'Match invalide pour l’analyse approfondie.' });
     }
 
+    // Never trust client-claimed premium flags without a verified payment settlement
+    const verifiedPremium = false;
+
     const riskProfile: RiskProfile = userProfile?.riskProfile || 'equilibre';
     const bankroll = userProfile?.bankroll ?? 500;
-    const cacheKey = `${match.id}:${riskProfile}:${Boolean(isPremium)}:${match.status}`;
+    const cacheKey = `${match.id}:${riskProfile}:${verifiedPremium}:${match.status}`;
     const cached = cachedDeepAnalyses.get(cacheKey);
     if (cached && Date.now() - cached.fetchedAtMs < 5 * 60 * 1000) {
       return res.json({ analysis: cached.payload });
@@ -3275,7 +3381,7 @@ Forme : Domicile ${match.homeForm.join('-')} (${homeRecent || 'non précisé'}),
 Face-à-face (H2H) : ${h2hLine}
 Cotes : Domicile ${match.odds.home}, Nul ${match.odds.draw ?? 'N/A'}, Extérieur ${match.odds.away}, Ligne ${match.odds.overLine} @ ${match.odds.overOdds}.
 Contexte tactique : ${match.tacticalContext}
-Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement Premium : ${isPremium ? 'Oui' : 'Non'}.`;
+Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement Premium vérifié : Non.`;
 
     const schema = {
       type: Type.OBJECT,
@@ -3376,7 +3482,7 @@ Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement
           keyStatisticalDrivers: (parsed.keyStatisticalDrivers || []).slice(0, 4),
           liveTriggerWatch: parsed.liveTriggerWatch,
           riskAdjustedRecommendation: parsed.riskAdjustedRecommendation,
-          premiumExpertStrategy: isPremium ? parsed.premiumExpertStrategy : undefined,
+          premiumExpertStrategy: verifiedPremium ? parsed.premiumExpertStrategy : undefined,
           generatedAt: new Date().toISOString(),
         }
       : buildQuantitativeAnalysisFromRealData({
@@ -3384,7 +3490,7 @@ Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement
           details,
           riskProfile,
           bankroll,
-          isPremium: Boolean(isPremium),
+          isPremium: verifiedPremium,
         });
 
     cachedDeepAnalyses.set(cacheKey, { payload: analysis, fetchedAtMs: Date.now() });
@@ -3412,7 +3518,7 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('/{*splat}', (_req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

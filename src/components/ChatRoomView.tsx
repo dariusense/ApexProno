@@ -66,11 +66,8 @@ interface ChatRoomViewProps {
 }
 
 const ROOMS: { id: ChatRoomId; label: string }[] = [
-  { id: 'general', label: 'Général' },
-  { id: 'football', label: 'Football' },
-  { id: 'basketball', label: 'Basketball' },
-  { id: 'tennis', label: 'Tennis' },
-  { id: 'rugby', label: 'Rugby' },
+  { id: 'general', label: 'Salon Général' },
+  { id: 'football', label: 'Football · Grands Championnats' },
 ];
 
 export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
@@ -88,7 +85,7 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
   onCopyPick,
   onSelectMatch,
 }) => {
-  const [activeRoom, setActiveRoom] = useState<ChatRoomId>('general');
+  const [activeRoom, setActiveRoom] = useState<ChatRoomId>('football');
   const [messages, setMessages] = useState<ChatMessageDoc[]>([]);
   const [draftText, setDraftText] = useState('');
   const [attachedMatchId, setAttachedMatchId] = useState<string>('');
@@ -101,7 +98,7 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
   useEffect(() => {
     if (preselectedMatchToShare) {
       setAttachedMatchId(preselectedMatchToShare.id);
-      setActiveRoom(preselectedMatchToShare.sport);
+      setActiveRoom(preselectedMatchToShare.sport === 'football' ? 'football' : 'general');
       onClearPreselectedShare();
     }
   }, [preselectedMatchToShare, onClearPreselectedShare]);
@@ -148,9 +145,15 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
           })
           .sort((a, b) => a.sortMs - b.sortMs);
         setMessages(docs);
+        setSendError(null);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, roomPath);
+        setSendError('Connexion au salon momentanément interrompue.');
+        try {
+          handleFirestoreError(err, OperationType.LIST, roomPath);
+        } catch {
+          // Non-fatal: already logged by handleFirestoreError
+        }
       },
     );
 
@@ -187,6 +190,10 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (!user.emailVerified) {
+      setSendError('Veuillez vérifier votre adresse email avant de publier dans le chat.');
+      return;
+    }
     const text = draftText.trim();
     if (!text) return;
     if (!isOnline) {
@@ -207,10 +214,10 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
 
     if (attachedMatch) {
       const meta = resolveAttachmentMeta(attachedMatch);
-      matchId = attachedMatch.id.slice(0, 64);
+      matchId = attachedMatch.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
       matchTitle = `${attachedMatch.homeTeam} vs ${attachedMatch.awayTeam}`.slice(0, 120);
       market = meta.market.slice(0, 80);
-      odds = Number(meta.odds.toFixed(2));
+      odds = Math.max(0, Math.min(500, Number(meta.odds.toFixed(2))));
       confidence = Math.max(0, Math.min(100, Math.round(meta.confidence)));
     }
 
@@ -219,8 +226,8 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
         id: msgId,
         room: activeRoom,
         authorId: user.uid,
-        authorName: (displayName || user.displayName || 'Membre Apex').slice(0, 80),
-        authorTier: prefs.subscriptionTier,
+        authorName: ((displayName || user.displayName || 'Membre Apex').trim() || 'Membre Apex').slice(0, 80),
+        authorTier: prefs.subscriptionTier === 'premium' ? 'premium' : 'free',
         text: text.slice(0, 500),
         matchId,
         matchTitle,
@@ -233,20 +240,29 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
       setAttachedMatchId('');
       setShowAttachPicker(false);
     } catch (err) {
-      setSendError('Impossible d’envoyer le message.');
-      handleFirestoreError(err, OperationType.CREATE, msgPath);
+      setSendError('Impossible d’envoyer le message pour le moment.');
+      try {
+        handleFirestoreError(err, OperationType.CREATE, msgPath);
+      } catch {
+        // Non-fatal UI surface
+      }
     } finally {
       setIsSending(false);
     }
   };
 
   const handleDeleteMessage = async (msgId: string) => {
-    if (!user) return;
+    if (!user || !isOnline) return;
     const msgPath = `chatRooms/${activeRoom}/messages/${msgId}`;
     try {
       await deleteDoc(doc(db, 'chatRooms', activeRoom, 'messages', msgId));
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, msgPath);
+      setSendError('Impossible de supprimer ce message.');
+      try {
+        handleFirestoreError(err, OperationType.DELETE, msgPath);
+      } catch {
+        // Non-fatal UI surface
+      }
     }
   };
 

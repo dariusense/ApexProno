@@ -8,17 +8,30 @@ export function usePWAUpdate() {
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
 
   useEffect(() => {
-    const updateSW = registerSW({
-      immediate: true,
-      onNeedRefresh() {
-        setNeedRefresh(true);
-      },
-      onRegisteredSW(_swUrl, registration) {
-        if (!registration) return;
-        registrationRef.current = registration;
-        registration.update().catch(() => {});
-      },
-    });
+    // Only register Service Worker in production builds to avoid dev-mode SW module errors
+    if (!import.meta.env.PROD || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      return;
+    }
+
+    let updateSW: ((reloadPage?: boolean) => Promise<void>) | null = null;
+    try {
+      updateSW = registerSW({
+        immediate: true,
+        onNeedRefresh() {
+          setNeedRefresh(true);
+        },
+        onRegisteredSW(_swUrl, registration) {
+          if (!registration) return;
+          registrationRef.current = registration;
+          registration.update().catch(() => {});
+        },
+        onRegisterError() {
+          // Non-fatal in constrained webviews
+        },
+      });
+    } catch {
+      return;
+    }
     updateSWRef.current = updateSW;
 
     const handleVisibility = () => {
@@ -27,13 +40,13 @@ export function usePWAUpdate() {
       }
     };
 
-    const interval = setInterval(() => {
+    const interval = window.setInterval(() => {
       registrationRef.current?.update().catch(() => {});
     }, 3 * 60 * 1000);
 
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      clearInterval(interval);
+      window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);

@@ -47,10 +47,7 @@ interface ProfileAndOfflineViewProps {
 }
 
 const SPORTS_OPTIONS: { id: SportId; label: string }[] = [
-  { id: 'football', label: 'Football' },
-  { id: 'basketball', label: 'Basketball' },
-  { id: 'tennis', label: 'Tennis' },
-  { id: 'rugby', label: 'Rugby' },
+  { id: 'football', label: 'Football · Grands Championnats & Coupes' },
 ];
 
 const RISK_OPTIONS: { id: RiskProfile; label: string; desc: string }[] = [
@@ -269,7 +266,7 @@ export const ProfileAndOfflineView: React.FC<ProfileAndOfflineViewProps> = ({
 
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-slate-300">Sports favoris (optionnel)</span>
+                <span className="font-medium text-slate-300">Discipline ciblée</span>
                 <div className="flex items-center gap-3">
                   {(prefs.favoriteSports.length > 0 || prefs.favoriteLeagues.length > 0) && (
                     <button
@@ -280,12 +277,10 @@ export const ProfileAndOfflineView: React.FC<ProfileAndOfflineViewProps> = ({
                       Tout décocher
                     </button>
                   )}
-                  <span className="font-mono text-slate-400 tabular-nums">
-                    {prefs.favoriteSports.length}/4
-                  </span>
+                  <span className="font-mono text-emerald-400 tabular-nums">100% Football</span>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2">
                 {SPORTS_OPTIONS.map((s) => {
                   const active = prefs.favoriteSports.includes(s.id);
                   return (
