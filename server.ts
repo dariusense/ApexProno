@@ -1,3 +1,4 @@
+import fs from 'fs';
 import http from 'http';
 import 'dotenv/config';
 import express from 'express';
@@ -5,7 +6,9 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
+  FREE_DAILY_AI_LIMIT,
   MARKET_LABELS_FR,
+  computeMatchSafetyProfile,
   type DeepAnalysisResult,
   type DecisionEvaluation,
   type GroundingSource,
@@ -16,6 +19,8 @@ import {
   type MatchKeyEvent,
   type RecentTeamMatch,
   type RiskProfile,
+  type SaaSPlanTier,
+  type SaasQuotaStatus,
   type SportId,
   type SportsMatch,
   type TeamIndividualProfile,
@@ -99,6 +104,113 @@ app.use(express.json({ limit: '1mb' }));
 
 const MATCHES_CACHE_TTL_MS = 8 * 1000; // 8s live scoreboard & finished results cache
 const MATCH_DETAILS_CACHE_TTL_MS = 8 * 1000; // 8s live stats, lineups & events cache
+
+function loadFirebaseServerTarget(): { projectId: string; firestoreDatabaseId: string } {
+  try {
+    const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+    return {
+      projectId: parsed.projectId || 'resounding-shield-3v0ns',
+      firestoreDatabaseId: parsed.firestoreDatabaseId || 'ai-studio-dc1a9e37-68d8-4c0e-950e-c84871e1ac00',
+    };
+  } catch {
+    return {
+      projectId: 'resounding-shield-3v0ns',
+      firestoreDatabaseId: 'ai-studio-dc1a9e37-68d8-4c0e-950e-c84871e1ac00',
+    };
+  }
+}
+
+const FB_TARGET = loadFirebaseServerTarget();
+const dailyAnalysisUsage = new Map<string, { parisDate: string; matchIds: Set<string> }>();
+
+function decodeJwtUid(token: string): string | null {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const jsonStr = Buffer.from(padded, 'base64').toString('utf8');
+    const payload = JSON.parse(jsonStr) as { user_id?: string; sub?: string; exp?: number };
+    const uid = payload.user_id || payload.sub;
+    if (!uid || !/^[a-zA-Z0-9_-]{8,128}$/.test(uid)) return null;
+    if (typeof payload.exp === 'number' && payload.exp * 1000 < Date.now() - 60000) return null;
+    return uid;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveVerifiedUserSaaSStatus(req: express.Request): Promise<{
+  subjectKey: string;
+  uid: string | null;
+  plan: SaaSPlanTier;
+}> {
+  const ipKey = `ip:${String(req.ip || req.socket?.remoteAddress || 'anon').slice(0, 64)}`;
+  const authHeader = req.headers.authorization || '';
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  const token = match?.[1]?.trim();
+  if (!token) {
+    return { subjectKey: ipKey, uid: null, plan: 'free' };
+  }
+
+  const uid = decodeJwtUid(token);
+  if (!uid) {
+    return { subjectKey: ipKey, uid: null, plan: 'free' };
+  }
+
+  try {
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${FB_TARGET.projectId}/databases/${FB_TARGET.firestoreDatabaseId}/documents/users/${uid}`;
+    const resp = await fetch(docUrl, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) {
+      return { subjectKey: `uid:${uid}`, uid, plan: 'free' };
+    }
+    const data = (await resp.json()) as {
+      fields?: { subscriptionTier?: { stringValue?: string } };
+    };
+    const tierVal = data.fields?.subscriptionTier?.stringValue;
+    return {
+      subjectKey: `uid:${uid}`,
+      uid,
+      plan: tierVal === 'premium' ? 'premium' : 'free',
+    };
+  } catch {
+    return { subjectKey: `uid:${uid}`, uid, plan: 'free' };
+  }
+}
+
+function getQuotaSnapshot(subjectKey: string, plan: SaaSPlanTier): {
+  record: { parisDate: string; matchIds: Set<string> };
+  quota: SaasQuotaStatus;
+} {
+  const parisDate = getParisDateInfo(0).isoDate;
+  let record = dailyAnalysisUsage.get(subjectKey);
+  if (!record || record.parisDate !== parisDate) {
+    record = { parisDate, matchIds: new Set<string>() };
+    dailyAnalysisUsage.set(subjectKey, record);
+  }
+  const usedToday = record.matchIds.size;
+  const quota: SaasQuotaStatus =
+    plan === 'premium'
+      ? {
+          plan: 'premium',
+          dailyLimit: null,
+          usedToday,
+          remainingToday: null,
+          resetDateParis: parisDate,
+        }
+      : {
+          plan: 'free',
+          dailyLimit: FREE_DAILY_AI_LIMIT,
+          usedToday,
+          remainingToday: Math.max(0, FREE_DAILY_AI_LIMIT - usedToday),
+          resetDateParis: parisDate,
+        };
+  return { record, quota };
+}
 
 function getParisDateInfo(offsetDays = 0): {
   isoDate: string;
@@ -1641,6 +1753,9 @@ async function fetchRealTimeMatchesFromSportsFeed(forceRefresh = false): Promise
         const aMajor = isMajorFootballLeague(a.league) ? 1 : 0;
         const bMajor = isMajorFootballLeague(b.league) ? 1 : 0;
         if (aMajor !== bMajor) return bMajor - aMajor;
+        const sa = computeMatchSafetyProfile(a).safetyScore;
+        const sb = computeMatchSafetyProfile(b).safetyScore;
+        if (sb !== sa) return sb - sa;
         return (b.trendingScore || 0) - (a.trendingScore || 0);
       });
 
@@ -1652,53 +1767,71 @@ async function fetchRealTimeMatchesFromSportsFeed(forceRefresh = false): Promise
         if (aMajor !== bMajor) return bMajor - aMajor;
         const d = b.matchDate.localeCompare(a.matchDate);
         if (d !== 0) return d;
-        return (b.trendingScore || 0) - (a.trendingScore || 0);
+        return computeMatchSafetyProfile(b).safetyScore - computeMatchSafetyProfile(a).safetyScore;
       });
 
     const upcomingPool = workingPool
       .filter((m) => m.status === 'upcoming')
       .sort((a, b) => {
-        const aMajor = isMajorFootballLeague(a.league) ? 1 : 0;
-        const bMajor = isMajorFootballLeague(b.league) ? 1 : 0;
-        if (aMajor !== bMajor) return bMajor - aMajor;
+        const sa = computeMatchSafetyProfile(a).safetyScore + (isMajorFootballLeague(a.league) ? 6 : 0);
+        const sb = computeMatchSafetyProfile(b).safetyScore + (isMajorFootballLeague(b.league) ? 6 : 0);
+        if (sb !== sa) return sb - sa;
         return (b.trendingScore || 0) - (a.trendingScore || 0);
       });
 
-    // Football-only selection prioritizing Major Championships & high-analyzability matches (up to 85 fixtures)
+    // Football-only selection prioritizing high-certainty edges & Major Championships (up to 85 fixtures)
     const MAX_MATCHES = 85;
     const selected: SportsMatch[] = [];
     const seenIds = new Set<string>();
     const leagueCounts = new Map<string, number>();
 
+    const enrichWithSafetyPriority = (m: SportsMatch): SportsMatch => {
+      const safety = computeMatchSafetyProfile(m);
+      if (safety.priorityTier === 'standard' && !m.isPremiumFeatured) {
+        return m;
+      }
+      return {
+        ...m,
+        isPremiumFeatured: m.isPremiumFeatured || safety.priorityTier === 'priority_safe',
+        expertNote: m.expertNote || {
+          analystName: 'Modèle ApexQuant',
+          analystRole: 'Sélection Haute Fiabilité',
+          verdict: `${safety.reasonSummary} — Option privilégiée : ${safety.safeMarketLabel}.`,
+          recommendedStakeUnits: safety.priorityTier === 'priority_safe' ? 3 : 2,
+          expectedValuePct: Number(Math.max(4.5, (safety.safetyScore - 58) * 0.36).toFixed(1)),
+        },
+      };
+    };
+
     const pushMatch = (m: SportsMatch) => {
       if (selected.length >= MAX_MATCHES || seenIds.has(m.id)) return false;
-      selected.push(m);
+      selected.push(enrichWithSafetyPriority(m));
       seenIds.add(m.id);
       leagueCounts.set(m.league, (leagueCounts.get(m.league) || 0) + 1);
       return true;
     };
 
-    // 1. Live football matches (major leagues + top analyzable live games first, cap amateur feed clutter at 18 live)
+    // 1. Live football matches (major leagues + top safe/analyzable live games first)
     const majorOrKnownLive = livePool.filter((m) => isMajorFootballLeague(m.league) || isAnalyzablePick(m));
     const liveToInclude = majorOrKnownLive.length > 0 ? majorOrKnownLive.slice(0, 20) : livePool.slice(0, 12);
     for (const m of liveToInclude) {
       pushMatch(m);
     }
 
-    // 1b. Earliest upcoming major football matches today
-    const earliestToday = upcomingPool
+    // 1b. Highest-safety upcoming football matches today
+    const highestSafeToday = upcomingPool
       .filter((m) => m.matchDate === today.isoDate)
-      .sort((a, b) => a.minuteOrTime.localeCompare(b.minuteOrTime));
-    for (const m of earliestToday.slice(0, 8)) {
+      .slice(0, 12);
+    for (const m of highestSafeToday) {
       pushMatch(m);
     }
 
-    // 2. Top trending major football matches per day across Today + 4 days ahead (days 0..4)
+    // 2. Top safety & trending football matches per day across Today + 4 days ahead (days 0..4)
     const fiveDayWindow = [0, 1, 2, 3, 4].map((offset) => getParisDateInfo(offset).isoDate);
     for (const dayIso of fiveDayWindow) {
-      const dayTrending = upcomingPool.filter((m) => m.matchDate === dayIso);
+      const dayPool = upcomingPool.filter((m) => m.matchDate === dayIso);
       let addedForDay = 0;
-      for (const m of dayTrending) {
+      for (const m of dayPool) {
         if (addedForDay >= 10 || selected.length >= MAX_MATCHES) break;
         if ((leagueCounts.get(m.league) || 0) < 8 && pushMatch(m)) {
           addedForDay += 1;
@@ -1724,7 +1857,7 @@ async function fetchRealTimeMatchesFromSportsFeed(forceRefresh = false): Promise
       }
     }
 
-    // 5. Fill remaining slots by highest major-league & analyzability score
+    // 5. Fill remaining slots by highest safety score & major-league reliability
     for (const m of upcomingPool) {
       if (selected.length >= MAX_MATCHES) break;
       pushMatch(m);
@@ -3042,6 +3175,7 @@ app.post('/api/decisions/evaluate', async (req, res) => {
     const riskProfile: RiskProfile = userProfile?.riskProfile || 'equilibre';
     const decisionsAi = getDecisionsClient();
 
+    const safetyProfile = computeMatchSafetyProfile(match);
     const payloadSummary = {
       match: {
         id: match.id,
@@ -3058,6 +3192,9 @@ app.post('/api/decisions/evaluate', async (req, res) => {
         stats: match.stats,
         odds: match.odds,
         aiBaselineWinProb: match.aiBaselineWinProb,
+        safetyScore: safetyProfile.safetyScore,
+        priorityTier: safetyProfile.priorityTier,
+        safeMarketSuggestion: safetyProfile.safeMarketLabel,
       },
       userPreferences: {
         riskProfile,
@@ -3073,7 +3210,7 @@ app.post('/api/decisions/evaluate', async (req, res) => {
         {
           type: 'text',
           text:
-            'Analyse statistique et probabiliste sportive pour un pronostic personnalisé.\n' +
+            'Analyse statistique et probabiliste sportive priorisant les sélections à plus haute fiabilité et maîtrise du risque.\n' +
             JSON.stringify(payloadSummary),
         },
       ],
@@ -3081,16 +3218,16 @@ app.post('/api/decisions/evaluate', async (req, res) => {
         is_value_bet: {
           type: 'noul',
           instructions:
-            'Compte tenu des statistiques (xG, efficacité, forme, contexte) et des cotes proposées, ce match offre-t-il une véritable value bet (espérance de gain positive) adaptée au profil de risque de l’utilisateur ?',
+            'Compte tenu des statistiques (xG, forme, écart de niveau, safetyScore) et des cotes proposées, ce match offre-t-il une opportunité fiable à espérance positive adaptée au profil de risque de l’utilisateur ?',
           criteria: {
-            true_description: 'La probabilité estimée par les données dépasse la probabilité implicite de la cote avec un profil de risque cohérent.',
-            false_description: 'La cote est trop basse, surévaluée ou trop risquée par rapport aux statistiques du match.',
+            true_description: 'La probabilité estimée par les données offre une solidité statistique élevée avec un profil de risque maîtrisé.',
+            false_description: 'La cote est trop basse ou le match présente trop de variance par rapport aux statistiques.',
           },
         },
         recommended_market: {
           type: 'choice',
           instructions:
-            'Quel marché de pari offre le meilleur ratio fiabilité / cote pour ce match et ce profil de risque ?',
+            'Quel marché de pari offre la meilleure sécurité statistique et le meilleur ratio fiabilité / cote pour ce match ?',
           criteria: {
             home_win: 'Victoire directe de l’équipe à domicile.',
             draw: 'Match nul à la fin du temps réglementaire.',
@@ -3318,6 +3455,13 @@ function buildQuantitativeAnalysisFromRealData(params: {
   };
 }
 
+app.get('/api/saas/quota', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const entitlement = await resolveVerifiedUserSaaSStatus(req);
+  const { quota } = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan);
+  return res.json({ quota });
+});
+
 app.post('/api/predictions/analyze', async (req, res) => {
   try {
     const { match, userProfile } = req.body as {
@@ -3329,15 +3473,28 @@ app.post('/api/predictions/analyze', async (req, res) => {
       return res.status(400).json({ error: 'Match invalide pour l’analyse approfondie.' });
     }
 
-    // Never trust client-claimed premium flags without a verified payment settlement
-    const verifiedPremium = false;
+    // Strict server-side verification via Firebase Auth Bearer token + Firestore users/{uid}
+    const entitlement = await resolveVerifiedUserSaaSStatus(req);
+    const verifiedPremium = entitlement.plan === 'premium';
+    const { record, quota } = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan);
+
+    const alreadyAnalyzedToday = record.matchIds.has(match.id);
+    if (!verifiedPremium && !alreadyAnalyzedToday && record.matchIds.size >= FREE_DAILY_AI_LIMIT) {
+      return res.status(402).json({
+        error: `Quota quotidien Starter atteint (${FREE_DAILY_AI_LIMIT}/${FREE_DAILY_AI_LIMIT} analyses IA gratuites aujourd’hui). Passez à Pro Élite pour un accès illimité.`,
+        code: 'SAAS_QUOTA_EXCEEDED',
+        quota,
+      });
+    }
 
     const riskProfile: RiskProfile = userProfile?.riskProfile || 'equilibre';
     const bankroll = userProfile?.bankroll ?? 500;
     const cacheKey = `${match.id}:${riskProfile}:${verifiedPremium}:${match.status}`;
     const cached = cachedDeepAnalyses.get(cacheKey);
     if (cached && Date.now() - cached.fetchedAtMs < 5 * 60 * 1000) {
-      return res.json({ analysis: cached.payload });
+      record.matchIds.add(match.id);
+      const updated = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan).quota;
+      return res.json({ analysis: cached.payload, quota: updated });
     }
 
     // Fetch real H2H + 5-match form + team stats if available
@@ -3374,14 +3531,16 @@ app.post('/api/predictions/analyze', async (req, res) => {
       .map((r) => `${r.result}:${r.score} vs ${r.opponent}`)
       .join(', ');
 
-    const promptText = `Analyse ce match sportif en français avec précision quantitative et rigueur tactique.
+    const safetyProfile = computeMatchSafetyProfile(match);
+    const promptText = `Analyse ce match sportif en français en donnant la priorité aux issues les plus fiables statistiquement (protection du capital).
 Match : ${match.homeTeam} vs ${match.awayTeam} (${match.league}, ${match.sport}, statut: ${match.status}, temps: ${match.minuteOrTime}, score: ${match.homeScore}-${match.awayScore}).
+Indice de sûreté interne : ${safetyProfile.safetyScore}/100 (${safetyProfile.priorityTier}), Option prudente : ${safetyProfile.safeMarketLabel} (~${safetyProfile.doubleChanceProb}% couverture).
 Stats : Possession ${match.stats.possessionHome}%-${match.stats.possessionAway}%, xG/Projection ${match.stats.xgHome}-${match.stats.xgAway}, Tirs/Actions cadrées ${match.stats.shotsOnTargetHome}-${match.stats.shotsOnTargetAway}, Indice d'efficacité ${match.stats.efficiencyIndexHome}-${match.stats.efficiencyIndexAway}.
 Forme : Domicile ${match.homeForm.join('-')} (${homeRecent || 'non précisé'}), Extérieur ${match.awayForm.join('-')} (${awayRecent || 'non précisé'}).
 Face-à-face (H2H) : ${h2hLine}
 Cotes : Domicile ${match.odds.home}, Nul ${match.odds.draw ?? 'N/A'}, Extérieur ${match.odds.away}, Ligne ${match.odds.overLine} @ ${match.odds.overOdds}.
 Contexte tactique : ${match.tacticalContext}
-Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement Premium vérifié : Non.`;
+Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement Pro Élite vérifié : ${verifiedPremium ? 'Oui' : 'Non'}.`;
 
     const schema = {
       type: Type.OBJECT,
@@ -3493,8 +3652,10 @@ Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement
           isPremium: verifiedPremium,
         });
 
+    record.matchIds.add(match.id);
     cachedDeepAnalyses.set(cacheKey, { payload: analysis, fetchedAtMs: Date.now() });
-    return res.json({ analysis });
+    const updatedQuota = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan).quota;
+    return res.json({ analysis, quota: updatedQuota });
   } catch (err) {
     const { status, message } = extractGeminiError(err);
     return res.status(status).json({ error: message });

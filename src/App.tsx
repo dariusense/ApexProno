@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromCache,
   getDocFromServer,
   limit,
   onSnapshot,
@@ -26,6 +27,8 @@ import {
   MessageSquare,
   Radio,
   RefreshCw,
+  Shield,
+  ShieldCheck,
   Star,
   User as UserIcon,
   WifiOff,
@@ -36,15 +39,19 @@ import {
   db,
   googleProvider,
   handleFirestoreError,
+  isOfflineFirestoreError,
   OperationType,
 } from './firebase';
 import {
+  FREE_DAILY_AI_LIMIT,
   INITIAL_MATCHES,
+  computeMatchSafetyProfile,
   type AppLanguage,
   type DeepAnalysisResult,
   type DecisionEvaluation,
   type MatchCategory,
   type MatchesFeedResponse,
+  type SaasQuotaStatus,
   type SportsMatch,
 } from './shared/sportsData';
 import {
@@ -64,11 +71,14 @@ import { AlertsCenterView } from './components/AlertsCenterView';
 import { ProfileAndOfflineView } from './components/ProfileAndOfflineView';
 import { ChatRoomView } from './components/ChatRoomView';
 import { StartupSplash } from './components/StartupSplash';
+import { AdminDashboardView } from './components/AdminDashboardView';
+import { logUserActivity } from './services/activityLogger';
 
-type TabKey = 'pronostics' | 'chat' | 'analyses' | 'alertes' | 'profil';
+type TabKey = 'pronostics' | 'chat' | 'analyses' | 'alertes' | 'profil' | 'admin';
 
-const TIER_FILTERS: { id: 'all' | 'major' | 'high_prob'; label: string }[] = [
+const TIER_FILTERS: { id: 'all' | 'priority_safe' | 'major' | 'high_prob'; label: string }[] = [
   { id: 'all', label: 'Tous Football' },
+  { id: 'priority_safe', label: 'Priorité Gains Sûrs' },
   { id: 'major', label: 'Grands Championnats' },
   { id: 'high_prob', label: 'Forte Analyse (≥58%)' },
 ];
@@ -129,7 +139,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('pronostics');
   const [language, setLanguage] = useState<AppLanguage>(() => offlineCache.getLanguage());
   const t = UI_TRANSLATIONS[language];
-  const [tierFilter, setTierFilter] = useState<'all' | 'major' | 'high_prob'>('all');
+  const [tierFilter, setTierFilter] = useState<'all' | 'priority_safe' | 'major' | 'high_prob'>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | MatchCategory>('all');
   const [leagueFilter, setLeagueFilter] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<string>('all');
@@ -158,11 +168,28 @@ export default function App() {
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [quotaExceeded, setQuotaExceeded] = useState(false);
+  const [saasQuota, setSaasQuota] = useState<SaasQuotaStatus>(() => ({
+    plan: offlineCache.getPrefs().subscriptionTier === 'premium' ? 'premium' : 'free',
+    dailyLimit:
+      offlineCache.getPrefs().subscriptionTier === 'premium' ? null : FREE_DAILY_AI_LIMIT,
+    usedToday: 0,
+    remainingToday:
+      offlineCache.getPrefs().subscriptionTier === 'premium' ? null : FREE_DAILY_AI_LIMIT,
+    resetDateParis: new Date().toISOString().slice(0, 10),
+  }));
   const [heroImgError, setHeroImgError] = useState(false);
 
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [profileReady, setProfileReady] = useState(false);
+  const isAdmin = Boolean(user?.email && user.email.toLowerCase() === 'dariusnse@gmail.com');
+
+  useEffect(() => {
+    if (authReady && !isAdmin && activeTab === 'admin') {
+      setActiveTab('pronostics');
+    }
+  }, [authReady, isAdmin, activeTab]);
   const [displayName, setDisplayName] = useState<string>(() => {
     try {
       return localStorage.getItem('apexprono_display_name') || 'Parieur Apex';
@@ -211,9 +238,95 @@ export default function App() {
   const pushEnabledRef = useRef(prefs.pushAlertsEnabled);
   pushEnabledRef.current = prefs.pushAlertsEnabled;
 
+  const syncUserProfile = useCallback(async (currentUser: User): Promise<boolean> => {
+    if (!currentUser.emailVerified) {
+      setProfileReady(false);
+      return false;
+    }
+
+    const userPath = `users/${currentUser.uid}`;
+    const userRef = doc(db, 'users', currentUser.uid);
+
+    try {
+      const snap = await getDoc(userRef);
+
+      if (!snap.exists()) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setProfileReady(false);
+          return false;
+        }
+        const localPrefs = offlineCache.getPrefs();
+        const chosenName = ((currentUser.displayName || 'Parieur Apex').trim() || 'Parieur Apex').slice(
+          0,
+          80,
+        );
+        const cleanLeagues = (localPrefs.favoriteLeagues || [])
+          .slice(0, 10)
+          .map((l) => String(l).slice(0, 80))
+          .filter(Boolean);
+
+        await setDoc(userRef, {
+          uid: currentUser.uid,
+          displayName: chosenName,
+          email: (currentUser.email || 'utilisateur@apexprono.app').slice(0, 160),
+          riskProfile: localPrefs.riskProfile,
+          favoriteSports: (localPrefs.favoriteSports || []).filter((s) => s === 'football').slice(0, 4),
+          favoriteLeagues: cleanLeagues,
+          bankroll: Math.max(1, Math.min(10000000, localPrefs.bankroll)),
+          pushAlertsEnabled: localPrefs.pushAlertsEnabled,
+          subscriptionTier: 'free',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        setDisplayName(chosenName);
+      } else if (!Array.isArray(snap.data().favoriteLeagues) && !snap.metadata.fromCache) {
+        await updateDoc(userRef, {
+          favoriteLeagues: offlineCache
+            .getPrefs()
+            .favoriteLeagues.slice(0, 10)
+            .map((l) => String(l).slice(0, 80))
+            .filter(Boolean),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      setProfileReady(true);
+      setApiError((prev) =>
+        prev === 'Synchronisation du profil en attente du réseau.' ? null : prev,
+      );
+      return true;
+    } catch (err) {
+      if (isOfflineFirestoreError(err)) {
+        try {
+          const cachedSnap = await getDocFromCache(userRef);
+          if (cachedSnap.exists()) {
+            setProfileReady(true);
+            setApiError((prev) =>
+              prev === 'Synchronisation du profil en attente du réseau.' ? null : prev,
+            );
+            return true;
+          }
+        } catch {
+          // No cached profile yet; retry when backend reconnects
+        }
+        setProfileReady(false);
+        return false;
+      }
+
+      setProfileReady(false);
+      setApiError('Synchronisation du profil en attente du réseau.');
+      try {
+        handleFirestoreError(err, OperationType.GET, userPath);
+      } catch {
+        // Logged cleanly without crashing the UI
+      }
+      return false;
+    }
+  }, []);
+
   // Firebase Auth listener & automatic profile bootstrap
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (currentUser) => {
+    const unsub = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
 
@@ -228,69 +341,48 @@ export default function App() {
         return;
       }
 
-      if (!currentUser.emailVerified) {
-        setProfileReady(false);
-        return;
-      }
-
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setProfileReady(false);
-        return;
-      }
-
-      const userPath = `users/${currentUser.uid}`;
-      try {
-        const userRef = doc(db, 'users', currentUser.uid);
-        const snap = await getDoc(userRef);
-
-        if (!snap.exists()) {
-          const localPrefs = offlineCache.getPrefs();
-          const chosenName = ((currentUser.displayName || 'Parieur Apex').trim() || 'Parieur Apex').slice(
-            0,
-            80,
-          );
-          const cleanLeagues = (localPrefs.favoriteLeagues || [])
-            .slice(0, 10)
-            .map((l) => String(l).slice(0, 80))
-            .filter(Boolean);
-
-          await setDoc(userRef, {
-            uid: currentUser.uid,
-            displayName: chosenName,
-            email: (currentUser.email || 'utilisateur@apexprono.app').slice(0, 160),
-            riskProfile: localPrefs.riskProfile,
-            favoriteSports: (localPrefs.favoriteSports || []).filter((s) => s === 'football').slice(0, 4),
-            favoriteLeagues: cleanLeagues,
-            bankroll: Math.max(1, Math.min(10000000, localPrefs.bankroll)),
-            pushAlertsEnabled: localPrefs.pushAlertsEnabled,
-            subscriptionTier: 'free',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          setDisplayName(chosenName);
-        } else if (!Array.isArray(snap.data().favoriteLeagues)) {
-          await updateDoc(userRef, {
-            favoriteLeagues: offlineCache
-              .getPrefs()
-              .favoriteLeagues.slice(0, 10)
-              .map((l) => String(l).slice(0, 80))
-              .filter(Boolean),
-            updatedAt: serverTimestamp(),
-          });
-        }
-        setProfileReady(true);
-      } catch (err) {
-        setProfileReady(false);
-        setApiError('Synchronisation du profil en attente du réseau.');
-        try {
-          handleFirestoreError(err, OperationType.GET, userPath);
-        } catch {
-          // Logged cleanly without crashing the UI
-        }
-      }
+      void syncUserProfile(currentUser);
     });
     return unsub;
-  }, []);
+  }, [syncUserProfile]);
+
+  // Auto-retry profile sync whenever connection returns or tab wakes up
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || profileReady) return;
+    let cancelled = false;
+    let timerId: number | null = null;
+    let attempt = 0;
+
+    const scheduleRetry = () => {
+      if (cancelled || timerId !== null) return;
+      const delayMs = Math.min(15000, 2500 * Math.pow(2, attempt));
+      attempt = Math.min(attempt + 1, 3);
+      timerId = window.setTimeout(async () => {
+        timerId = null;
+        if (cancelled) return;
+        const ok = await syncUserProfile(user);
+        if (!ok && !cancelled) {
+          scheduleRetry();
+        }
+      }, delayMs);
+    };
+
+    const onReconnect = () => {
+      if (!cancelled && (!document.visibilityState || document.visibilityState === 'visible')) {
+        void syncUserProfile(user);
+      }
+    };
+
+    scheduleRetry();
+    window.addEventListener('online', onReconnect);
+    document.addEventListener('visibilitychange', onReconnect);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      window.removeEventListener('online', onReconnect);
+      document.removeEventListener('visibilitychange', onReconnect);
+    };
+  }, [authReady, user, profileReady, syncUserProfile]);
 
   // Firestore real-time listeners (strictly gated on authReady && user && emailVerified && profileReady)
   useEffect(() => {
@@ -330,6 +422,7 @@ export default function App() {
         }
       },
       (err) => {
+        if (isOfflineFirestoreError(err)) return;
         try {
           handleFirestoreError(err, OperationType.GET, `users/${uid}`);
         } catch {
@@ -367,6 +460,7 @@ export default function App() {
         offlineCache.savePicks(loaded);
       },
       (err) => {
+        if (isOfflineFirestoreError(err)) return;
         try {
           handleFirestoreError(err, OperationType.LIST, `users/${uid}/picks`);
         } catch {
@@ -397,6 +491,7 @@ export default function App() {
         offlineCache.saveAlerts(map);
       },
       (err) => {
+        if (isOfflineFirestoreError(err)) return;
         try {
           handleFirestoreError(err, OperationType.LIST, `users/${uid}/alerts`);
         } catch {
@@ -533,9 +628,51 @@ export default function App() {
     };
   }, [fetchMatches, isOnline]);
 
+  // Sync SaaS quota status from server using verified Firebase Auth ID token
+  const refreshSaasQuota = useCallback(async () => {
+    if (!isOnline) {
+      setSaasQuota((prev) => ({
+        ...prev,
+        plan: prefs.subscriptionTier === 'premium' ? 'premium' : 'free',
+        dailyLimit: prefs.subscriptionTier === 'premium' ? null : FREE_DAILY_AI_LIMIT,
+      }));
+      return;
+    }
+    try {
+      const headers: Record<string, string> = {};
+      if (user) {
+        const token = await user.getIdToken();
+        headers.Authorization = `Bearer ${token}`;
+      }
+      const resp = await fetch('/api/saas/quota', { headers, cache: 'no-store' });
+      if (!resp.ok) return;
+      const data = await parseJsonSafe<{ quota?: SaasQuotaStatus }>(resp);
+      if (data.quota) {
+        setSaasQuota(data.quota);
+        if (data.quota.plan === 'premium') {
+          setQuotaExceeded(false);
+        }
+      }
+    } catch {
+      // Non-fatal quota refresh
+    }
+  }, [isOnline, user, prefs.subscriptionTier]);
+
+  useEffect(() => {
+    void refreshSaasQuota();
+  }, [refreshSaasQuota]);
+
   const handleSignIn = async () => {
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred.user) {
+        logUserActivity({
+          user: cred.user,
+          action: 'auth_login',
+          label: 'Connexion Google',
+          details: `Connexion réussie (${cred.user.email || 'Google'})`,
+        });
+      }
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Échec de la connexion Google.');
     }
@@ -613,10 +750,12 @@ export default function App() {
         });
       } catch (err) {
         setApiError('Préférences enregistrées localement ; synchronisation cloud en attente.');
-        try {
-          handleFirestoreError(err, OperationType.UPDATE, userPath);
-        } catch {
-          // Non-fatal UI surface
+        if (!isOfflineFirestoreError(err)) {
+          try {
+            handleFirestoreError(err, OperationType.UPDATE, userPath);
+          } catch {
+            // Non-fatal UI surface
+          }
         }
       }
     }
@@ -643,13 +782,20 @@ export default function App() {
         const evalItem = data.evaluation;
         setEvaluations((prev) => ({ ...prev, [evalItem.matchId]: evalItem }));
         offlineCache.saveEvaluation(evalItem);
+        logUserActivity({
+          user,
+          action: 'ai_decision',
+          label: `${match.homeShort} vs ${match.awayShort} · ${evalItem.recommendedMarketLabel}`,
+          matchId: match.id,
+          details: `Confiance ${Math.round(evalItem.confidenceNormalized)}% · Mise ${evalItem.kellyStakePct}%`,
+        });
       } catch (err) {
         setApiError(err instanceof Error ? err.message : 'Impossible de joindre le moteur IA.');
       } finally {
         setIsEvaluating(false);
       }
     },
-    [isOnline, prefs],
+    [isOnline, prefs, user],
   );
 
   const handleRunDeepAnalysis = useCallback(
@@ -661,18 +807,44 @@ export default function App() {
       setIsAnalyzing(true);
       setApiError(null);
       try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (user) {
+          try {
+            const token = await user.getIdToken();
+            headers.Authorization = `Bearer ${token}`;
+          } catch {
+            // Proceed as free unauthenticated quota
+          }
+        }
         const resp = await fetch('/api/predictions/analyze', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             match,
             userProfile: prefs,
           }),
         });
-        const data = await parseJsonSafe<{ analysis?: DeepAnalysisResult; error?: string }>(resp);
+        const data = await parseJsonSafe<{
+          analysis?: DeepAnalysisResult;
+          quota?: SaasQuotaStatus;
+          code?: string;
+          error?: string;
+        }>(resp);
+
+        if (data.quota) {
+          setSaasQuota(data.quota);
+        }
+
+        if (resp.status === 402 || data.code === 'SAAS_QUOTA_EXCEEDED') {
+          setQuotaExceeded(true);
+          return;
+        }
+
         if (!resp.ok || !data.analysis) {
           throw new Error(data.error || 'Erreur lors de l’analyse tactique.');
         }
+
+        setQuotaExceeded(false);
         const analysisItem = data.analysis;
         setAnalyses((prev) => ({ ...prev, [analysisItem.matchId]: analysisItem }));
         offlineCache.saveAnalysis(analysisItem);
@@ -682,7 +854,7 @@ export default function App() {
         setIsAnalyzing(false);
       }
     },
-    [isOnline, prefs],
+    [isOnline, prefs, user],
   );
 
   const handleSavePick = async (
@@ -714,6 +886,13 @@ export default function App() {
     const nextLocal = [newPick, ...picks];
     setPicks(nextLocal);
     offlineCache.savePicks(nextLocal);
+    logUserActivity({
+      user,
+      action: 'save_pick',
+      label: `${safeTitle} · ${safeMarket}`,
+      matchId: safeMatchId,
+      details: `Cote ${newPick.odds.toFixed(2)} · Mise ${newPick.stake} € · Confiance ${newPick.confidence}%`,
+    });
 
     if (user && user.emailVerified && profileReady && isOnline) {
       const pickPath = `users/${user.uid}/picks/${pickId}`;
@@ -734,10 +913,12 @@ export default function App() {
         });
       } catch (err) {
         setApiError('Pronostic enregistré localement ; synchronisation cloud différée.');
-        try {
-          handleFirestoreError(err, OperationType.CREATE, pickPath);
-        } catch {
-          // Non-fatal UI surface
+        if (!isOfflineFirestoreError(err)) {
+          try {
+            handleFirestoreError(err, OperationType.CREATE, pickPath);
+          } catch {
+            // Non-fatal UI surface
+          }
         }
       }
     }
@@ -757,10 +938,12 @@ export default function App() {
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        try {
-          handleFirestoreError(err, OperationType.UPDATE, pickPath);
-        } catch {
-          // Non-fatal UI surface
+        if (!isOfflineFirestoreError(err)) {
+          try {
+            handleFirestoreError(err, OperationType.UPDATE, pickPath);
+          } catch {
+            // Non-fatal UI surface
+          }
         }
       }
     }
@@ -777,10 +960,12 @@ export default function App() {
       try {
         await deleteDoc(doc(db, 'users', user.uid, 'picks', safePickId));
       } catch (err) {
-        try {
-          handleFirestoreError(err, OperationType.DELETE, pickPath);
-        } catch {
-          // Non-fatal UI surface
+        if (!isOfflineFirestoreError(err)) {
+          try {
+            handleFirestoreError(err, OperationType.DELETE, pickPath);
+          } catch {
+            // Non-fatal UI surface
+          }
         }
       }
     }
@@ -808,6 +993,13 @@ export default function App() {
     const nextMap = { ...alertSubs, [match.id]: updatedItem };
     setAlertSubs(nextMap);
     offlineCache.saveAlerts(nextMap);
+    logUserActivity({
+      user,
+      action: 'toggle_alert',
+      label: `${nextEnabled ? 'Alerte activée' : 'Alerte désactivée'} · ${match.homeShort} vs ${match.awayShort}`,
+      matchId: match.id,
+      details: `Déclencheurs : ${triggers.join(', ')}`,
+    });
 
     if (nextEnabled) {
       await requestPushPermission();
@@ -843,10 +1035,12 @@ export default function App() {
           });
         }
       } catch (err) {
-        try {
-          handleFirestoreError(err, OperationType.WRITE, alertPath);
-        } catch {
-          // Non-fatal UI surface
+        if (!isOfflineFirestoreError(err)) {
+          try {
+            handleFirestoreError(err, OperationType.WRITE, alertPath);
+          } catch {
+            // Non-fatal UI surface
+          }
         }
       }
     }
@@ -888,10 +1082,12 @@ export default function App() {
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        try {
-          handleFirestoreError(err, OperationType.UPDATE, alertPath);
-        } catch {
-          // Non-fatal UI surface
+        if (!isOfflineFirestoreError(err)) {
+          try {
+            handleFirestoreError(err, OperationType.UPDATE, alertPath);
+          } catch {
+            // Non-fatal UI surface
+          }
         }
       }
     }
@@ -963,6 +1159,12 @@ export default function App() {
     for (const m of upcomingMatchesList) {
       if (tierFilter === 'major' && !isMajorLeagueName(m.league)) continue;
       if (
+        tierFilter === 'priority_safe' &&
+        computeMatchSafetyProfile(m).priorityTier !== 'priority_safe'
+      ) {
+        continue;
+      }
+      if (
         tierFilter === 'high_prob' &&
         Math.max(m.aiBaselineWinProb.home, m.aiBaselineWinProb.away) < 58
       ) {
@@ -983,6 +1185,12 @@ export default function App() {
 
     const list = upcomingMatchesList.filter((m) => {
       if (tierFilter === 'major' && !isMajorLeagueName(m.league)) return false;
+      if (
+        tierFilter === 'priority_safe' &&
+        computeMatchSafetyProfile(m).priorityTier !== 'priority_safe'
+      ) {
+        return false;
+      }
       if (
         tierFilter === 'high_prob' &&
         Math.max(m.aiBaselineWinProb.home, m.aiBaselineWinProb.away) < 58
@@ -1005,10 +1213,11 @@ export default function App() {
       const rankA = rankings[a.id]?.personalizationScore ?? -1;
       const rankB = rankings[b.id]?.personalizationScore ?? -1;
       if (rankA !== rankB) return rankB - rankA;
+      const safeA = computeMatchSafetyProfile(a).safetyScore + getFavScore(a) * 2;
+      const safeB = computeMatchSafetyProfile(b).safetyScore + getFavScore(b) * 2;
+      if (safeB !== safeA) return safeB - safeA;
       const trendDiff = (b.trendingScore ?? 0) - (a.trendingScore ?? 0);
       if (trendDiff !== 0) return trendDiff;
-      const favDiff = getFavScore(b) - getFavScore(a);
-      if (favDiff !== 0) return favDiff;
       const dateCmp = a.matchDate.localeCompare(b.matchDate);
       if (dateCmp !== 0) return dateCmp;
       return a.minuteOrTime.localeCompare(b.minuteOrTime);
@@ -1027,11 +1236,20 @@ export default function App() {
 
   const featuredMatch = useMemo(() => {
     const footballList = matches.filter((m) => m.sport === 'football');
-    const live = footballList.find((m) => m.status === 'live');
-    if (live) return live;
+    const liveSorted = [...footballList]
+      .filter((m) => m.status === 'live')
+      .sort(
+        (a, b) =>
+          computeMatchSafetyProfile(b).safetyScore - computeMatchSafetyProfile(a).safetyScore,
+      );
+    if (liveSorted[0]) return liveSorted[0];
     const upcomingSorted = [...footballList]
       .filter((m) => m.status !== 'finished')
-      .sort((a, b) => (b.trendingScore ?? 0) - (a.trendingScore ?? 0));
+      .sort(
+        (a, b) =>
+          computeMatchSafetyProfile(b).safetyScore - computeMatchSafetyProfile(a).safetyScore ||
+          (b.trendingScore ?? 0) - (a.trendingScore ?? 0),
+      );
     return upcomingSorted[0] || footballList[0];
   }, [matches]);
 
@@ -1046,6 +1264,12 @@ export default function App() {
         return false;
       }
       if (
+        tierFilter === 'priority_safe' &&
+        computeMatchSafetyProfile(m).priorityTier !== 'priority_safe'
+      ) {
+        return false;
+      }
+      if (
         tierFilter === 'high_prob' &&
         Math.max(m.aiBaselineWinProb.home, m.aiBaselineWinProb.away) < 58
       ) {
@@ -1056,7 +1280,11 @@ export default function App() {
       }
       return true;
     });
-    return [...configured].sort((a, b) => (b.trendingScore ?? 0) - (a.trendingScore ?? 0));
+    return [...configured].sort(
+      (a, b) =>
+        computeMatchSafetyProfile(b).safetyScore - computeMatchSafetyProfile(a).safetyScore ||
+        (b.trendingScore ?? 0) - (a.trendingScore ?? 0),
+    );
   }, [matches, prefs.favoriteLeagues, tierFilter, categoryFilter]);
   const liveTickerIsLive = liveTickerMatches.length > 0;
 
@@ -1068,6 +1296,7 @@ export default function App() {
   const renderMatchCard = (match: SportsMatch) => {
     const evalItem = evaluations[match.id];
     const rankItem = rankings[match.id];
+    const safety = computeMatchSafetyProfile(match);
     const alertActive = alertSubs[match.id]?.enabled;
     const isFavoriteLeague = prefs.favoriteLeagues.includes(match.league);
     const isFavoriteSport = prefs.favoriteSports.includes(match.sport);
@@ -1085,7 +1314,9 @@ export default function App() {
             setSelectedMatchId(match.id);
           }
         }}
-        className="bg-[#131a26] border border-white/10 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-emerald-500/50 hover:bg-[#161f2d] transition-colors min-w-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
+        className={`bg-[#131a26] border rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-emerald-500/50 hover:bg-[#161f2d] transition-colors min-w-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/50 ${
+          safety.priorityTier === 'priority_safe' ? 'border-emerald-500/35' : 'border-white/10'
+        }`}
       >
         <div className="space-y-3 min-w-0">
           <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
@@ -1095,6 +1326,15 @@ export default function App() {
                   <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold shrink-0">
                     <Radio className="w-3 h-3" />
                     {t.liveBadge}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                </>
+              )}
+              {safety.priorityTier === 'priority_safe' && (
+                <>
+                  <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold shrink-0">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    Priorité Sûre
                   </span>
                   <span aria-hidden="true">·</span>
                 </>
@@ -1139,11 +1379,13 @@ export default function App() {
               <span className="truncate shrink-0">{match.matchDateLabel}</span>
             </div>
 
-            {rankItem && (
-              <span className="font-mono text-[11px] text-emerald-400 font-semibold tabular-nums shrink-0">
-                Match {rankItem.fitNormalized}%
-              </span>
-            )}
+            <span
+              className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
+                safety.priorityTier === 'priority_safe' ? 'text-emerald-400' : 'text-slate-300'
+              }`}
+            >
+              {rankItem ? `Match ${rankItem.fitNormalized}%` : `Sûreté ${safety.safetyScore}%`}
+            </span>
           </div>
 
           <div className="flex items-center justify-between gap-3">
@@ -1182,11 +1424,11 @@ export default function App() {
               </div>
             </div>
             <div>
-              <div className="text-[11px] text-slate-400">Prob. IA</div>
+              <div className="text-[11px] text-slate-400">Fiabilité IA</div>
               <div className="font-mono font-semibold text-emerald-400 tabular-nums">
                 {evalItem
                   ? `${Math.round(evalItem.confidenceNormalized)}%`
-                  : `${Math.max(match.aiBaselineWinProb.home, match.aiBaselineWinProb.away)}%`}
+                  : `${safety.safetyScore}%`}
               </div>
             </div>
           </div>
@@ -1208,11 +1450,11 @@ export default function App() {
             </div>
           </div>
 
-          {evalItem && (
-            <div className="text-xs text-emerald-300 font-medium truncate">
-              IA : {evalItem.recommendedMarketLabel} · Mise {evalItem.kellyStakePct}%
-            </div>
-          )}
+          <div className="text-xs text-emerald-300 font-medium truncate">
+            {evalItem
+              ? `IA : ${evalItem.recommendedMarketLabel} · Mise ${evalItem.kellyStakePct}%`
+              : `Option Sûre : ${safety.safeMarketLabel} (~${safety.doubleChanceProb}%)`}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 pt-2 border-t border-white/10">
@@ -1337,6 +1579,20 @@ export default function App() {
             >
               {t.navOffline}
             </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('admin')}
+                className={`whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5 ${
+                  activeTab === 'admin'
+                    ? 'text-emerald-400 underline underline-offset-8'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span>Admin</span>
+              </button>
+            )}
           </nav>
 
           <div className="flex items-center gap-2.5 shrink-0">
@@ -1881,6 +2137,7 @@ export default function App() {
           <PremiumExpertView
             matches={matches}
             prefs={prefs}
+            saasQuota={saasQuota}
             isAuthenticated={Boolean(user)}
             isOnline={isOnline}
             onSignIn={handleSignIn}
@@ -1912,6 +2169,7 @@ export default function App() {
             user={user}
             authReady={authReady}
             prefs={prefs}
+            saasQuota={saasQuota}
             picks={picks}
             isOnline={isOnline}
             manualOfflineMode={manualOfflineMode}
@@ -1929,16 +2187,24 @@ export default function App() {
             onToggleManualOffline={setManualOfflineMode}
             onForceAppUpdate={checkAndForceUpdate}
             onRefreshMatches={() => fetchMatches(true)}
+            onOpenPremium={() => setActiveTab('analyses')}
+          />
+        )}
+        {activeTab === 'admin' && isAdmin && (
+          <AdminDashboardView
+            currentUser={user}
+            isAdmin={isAdmin}
+            isOnline={isOnline}
           />
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Tab Bar (5 Thumb-Zone Destinations) */}
+      {/* Mobile Fixed Bottom Tab Bar */}
       <nav
         aria-label="Navigation principale mobile"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0b0f17]/95 backdrop-blur-md border-t border-white/10 pb-safe"
       >
-        <div className="grid grid-cols-5 items-center h-15">
+        <div className={`grid ${isAdmin ? 'grid-cols-6' : 'grid-cols-5'} items-center h-15`}>
           {(
             [
               { key: 'pronostics', label: t.mobilePronos, icon: Activity },
@@ -1946,7 +2212,8 @@ export default function App() {
               { key: 'analyses', label: t.mobilePremium, icon: Crown },
               { key: 'alertes', label: t.mobileAlerts, icon: Bell },
               { key: 'profil', label: t.mobileProfile, icon: UserIcon },
-            ] as const
+              ...(isAdmin ? [{ key: 'admin', label: 'Admin', icon: Shield }] : []),
+            ] as { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[]
           ).map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.key;
@@ -2014,6 +2281,8 @@ export default function App() {
         analysis={selectedMatch ? analyses[selectedMatch.id] : undefined}
         ranking={selectedMatch ? rankings[selectedMatch.id] : undefined}
         prefs={prefs}
+        saasQuota={saasQuota}
+        quotaExceeded={quotaExceeded}
         language={language}
         isOnline={isOnline}
         isEvaluating={isEvaluating}

@@ -13,18 +13,22 @@ import {
   Radio,
   RefreshCw,
   Shield,
+  ShieldCheck,
   TrendingUp,
   Users,
   WifiOff,
   X,
 } from 'lucide-react';
 import {
+  FREE_DAILY_AI_LIMIT,
   MARKET_LABELS_FR,
+  computeMatchSafetyProfile,
   type AppLanguage,
   type DeepAnalysisResult,
   type DecisionEvaluation,
   type MatchDetailsPayload,
   type MatchKeyEvent,
+  type SaasQuotaStatus,
   type SportsMatch,
   type TeamIndividualProfile,
   type TeamLineup,
@@ -43,6 +47,8 @@ interface MatchDetailSheetProps {
   analysis?: DeepAnalysisResult;
   ranking?: { personalizationScore: number; fitNormalized: number };
   prefs: LocalUserPreferences;
+  saasQuota?: SaasQuotaStatus;
+  quotaExceeded?: boolean;
   language: AppLanguage;
   isOnline: boolean;
   isEvaluating: boolean;
@@ -289,6 +295,8 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
   analysis,
   ranking,
   prefs,
+  saasQuota,
+  quotaExceeded = false,
   language,
   isOnline,
   isEvaluating,
@@ -394,6 +402,7 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
   if (!match) return null;
 
   const isPremium = prefs.subscriptionTier === 'premium';
+  const safety = computeMatchSafetyProfile(match);
   const liveHomeScore =
     matchDetails?.liveHomeScore !== undefined ? matchDetails.liveHomeScore : match.homeScore;
   const liveAwayScore =
@@ -585,6 +594,46 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                     ? 'Recalculer'
                     : 'Évaluer avec l’IA'}
               </button>
+            </div>
+
+            {/* Priority Safety Edge Card */}
+            <div
+              className={`rounded-2xl p-3.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
+                safety.priorityTier === 'priority_safe'
+                  ? 'bg-emerald-500/10 border-emerald-500/35'
+                  : 'bg-[#0b0f17] border-white/10'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <ShieldCheck
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    safety.priorityTier === 'priority_safe' ? 'text-emerald-400' : 'text-slate-400'
+                  }`}
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-semibold text-white flex flex-wrap items-center gap-1.5">
+                    <span>
+                      {safety.priorityTier === 'priority_safe'
+                        ? 'Priorité Analyse Sûre'
+                        : safety.priorityTier === 'high_edge'
+                          ? 'Fiabilité Élevée'
+                          : 'Analyse Standard'}
+                    </span>
+                    <span className="font-mono text-emerald-400 tabular-nums">
+                      · Indice {safety.safetyScore}%
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-snug">
+                    Option sécurisée : <strong className="text-white">{safety.safeMarketLabel}</strong>{' '}
+                    (couverture ~{safety.doubleChanceProb}% · cote est. {safety.safeMarketOddsEstimate.toFixed(2)})
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono text-[11px] px-2.5 py-1 rounded-lg bg-[#0b0f17]/80 border border-white/10 text-slate-300 shrink-0 self-start sm:self-center">
+                {isPremium
+                  ? 'Pro Élite · Illimité'
+                  : `Starter · ${saasQuota?.usedToday ?? 0}/${saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT} analyses/j`}
+              </span>
             </div>
 
             {evaluation ? (
@@ -1312,6 +1361,28 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                 </div>
                 <div className="h-4 w-4/5 rounded bg-white/5" />
                 <div className="h-3 w-2/3 rounded bg-white/5" />
+              </div>
+            ) : quotaExceeded && !isPremium ? (
+              <div className="bg-[#0b0f17] border border-amber-500/35 rounded-2xl p-4 space-y-3">
+                <div className="flex items-start gap-2.5 text-xs text-amber-200">
+                  <Crown className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="font-semibold text-white">
+                      Quota quotidien Starter atteint ({saasQuota?.usedToday ?? FREE_DAILY_AI_LIMIT}/
+                      {saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT})
+                    </div>
+                    <p className="text-slate-300 leading-relaxed">
+                      Les statistiques temps réel, classements et compositions restent disponibles. Passez à l’offre Pro Élite pour débloquer les analyses IA illimitées et stratégies exclusives.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenPremium}
+                  className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs hover:bg-amber-300 transition-colors"
+                >
+                  Découvrir Pro Élite (Analyses illimitées)
+                </button>
               </div>
             ) : (
               <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 text-xs text-slate-400 leading-relaxed">

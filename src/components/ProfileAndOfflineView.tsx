@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import {
   CheckCircle2,
   Cloud,
+  Crown,
   LogIn,
   LogOut,
   RefreshCw,
@@ -15,8 +16,10 @@ import {
 } from 'lucide-react';
 import {
   AVAILABLE_LEAGUES,
+  FREE_DAILY_AI_LIMIT,
   type AppLanguage,
   type RiskProfile,
+  type SaasQuotaStatus,
   type SportId,
 } from '../shared/sportsData';
 import { LANGUAGE_OPTIONS } from '../i18n/translations';
@@ -27,6 +30,7 @@ interface ProfileAndOfflineViewProps {
   user: User | null;
   authReady: boolean;
   prefs: LocalUserPreferences;
+  saasQuota?: SaasQuotaStatus;
   language: AppLanguage;
   onChangeLanguage: (lang: AppLanguage) => void;
   picks: SavedPickItem[];
@@ -44,6 +48,7 @@ interface ProfileAndOfflineViewProps {
   onToggleManualOffline: (offline: boolean) => void;
   onForceAppUpdate?: () => void;
   onRefreshMatches?: () => void;
+  onOpenPremium?: () => void;
 }
 
 const SPORTS_OPTIONS: { id: SportId; label: string }[] = [
@@ -60,6 +65,7 @@ export const ProfileAndOfflineView: React.FC<ProfileAndOfflineViewProps> = ({
   user,
   authReady,
   prefs,
+  saasQuota,
   language,
   onChangeLanguage,
   picks,
@@ -77,7 +83,9 @@ export const ProfileAndOfflineView: React.FC<ProfileAndOfflineViewProps> = ({
   onToggleManualOffline,
   onForceAppUpdate,
   onRefreshMatches,
+  onOpenPremium,
 }) => {
+  const isPremium = prefs.subscriptionTier === 'premium';
   const toggleSport = (sportId: SportId) => {
     const exists = prefs.favoriteSports.includes(sportId);
     const next = exists
@@ -136,6 +144,30 @@ export const ProfileAndOfflineView: React.FC<ProfileAndOfflineViewProps> = ({
                 )}
               </div>
             )}
+
+            {/* SaaS Plan & Quota Card */}
+            <div className="p-3.5 rounded-xl bg-[#0b0f17] border border-white/10 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <Crown className={`w-3.5 h-3.5 ${isPremium ? 'text-amber-400' : 'text-emerald-400'}`} />
+                  <span>{isPremium ? 'Plan Pro Élite · Actif' : 'Plan Starter · Gratuit (0 €/mois)'}</span>
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                  {isPremium
+                    ? 'Analyses IA & stratégies illimitées'
+                    : `Quota IA : ${saasQuota?.usedToday ?? 0}/${saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT} analyses aujourd’hui`}
+                </div>
+              </div>
+              {!isPremium && onOpenPremium && (
+                <button
+                  type="button"
+                  onClick={onOpenPremium}
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 text-xs font-bold hover:bg-amber-300 transition-colors shrink-0"
+                >
+                  Pro Élite
+                </button>
+              )}
+            </div>
 
             <div className="pt-4 border-t border-white/10 space-y-3">
               <div className="flex items-center justify-between gap-3">

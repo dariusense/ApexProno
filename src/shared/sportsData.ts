@@ -2,6 +2,32 @@ export type SportId = 'football' | 'basketball' | 'tennis' | 'rugby';
 export type RiskProfile = 'prudent' | 'equilibre' | 'audacieux';
 export type MatchCategory = 'club' | 'international' | 'friendly';
 export type AppLanguage = 'fr' | 'en' | 'es';
+export type SaaSPlanTier = 'free' | 'premium';
+export const FREE_DAILY_AI_LIMIT = 3;
+
+export interface SaasQuotaStatus {
+  plan: SaaSPlanTier;
+  dailyLimit: number | null;
+  usedToday: number;
+  remainingToday: number | null;
+  resetDateParis: string;
+}
+
+export type MatchPriorityTier = 'priority_safe' | 'high_edge' | 'standard';
+
+export interface MatchSafetyProfile {
+  safetyScore: number;
+  priorityTier: MatchPriorityTier;
+  dominantSide: 'home' | 'away';
+  dominantTeam: string;
+  dominantWinProb: number;
+  doubleChanceProb: number;
+  safeMarketLabel: string;
+  safeMarketOddsEstimate: number;
+  formEdgeLabel: string;
+  isMajorLeague: boolean;
+  reasonSummary: string;
+}
 
 export interface MomentumPoint {
   minute: string;
@@ -201,6 +227,124 @@ export const MARKET_LABELS_FR: Record<string, string> = {
   btts_yes: 'Les deux équipes marquent',
   handicap_home: 'Handicap Domicile (-1 / -4.5)',
 };
+
+export function isMajorFootballLeagueShared(league: string): boolean {
+  const n = String(league || '').toLowerCase();
+  return (
+    n.includes('champions league') ||
+    n.includes('ligue des champions') ||
+    n.includes('europa') ||
+    n.includes('conference') ||
+    n.includes('premier league') ||
+    n.includes('laliga') ||
+    n.includes('la liga') ||
+    n.includes('serie a') ||
+    n.includes('bundesliga') ||
+    n.includes('ligue 1') ||
+    n.includes('world cup') ||
+    n.includes('coupe du monde') ||
+    n.includes('euro') ||
+    n.includes('afcon') ||
+    n.includes('can ') ||
+    n.includes('nations league') ||
+    n.includes('copa') ||
+    n.includes('eredivisie') ||
+    n.includes('primeira') ||
+    n.includes('liga portugal')
+  );
+}
+
+function formPoints(form: ('W' | 'D' | 'L')[]): number {
+  return form.reduce((acc, r) => acc + (r === 'W' ? 3 : r === 'D' ? 1 : 0), 0);
+}
+
+export function computeMatchSafetyProfile(match: SportsMatch): MatchSafetyProfile {
+  const homeProb = match.aiBaselineWinProb?.home ?? 40;
+  const awayProb = match.aiBaselineWinProb?.away ?? 30;
+  const drawProb = match.aiBaselineWinProb?.draw ?? Math.max(10, 100 - homeProb - awayProb);
+
+  const dominantSide: 'home' | 'away' = homeProb >= awayProb ? 'home' : 'away';
+  const dominantTeam = dominantSide === 'home' ? match.homeTeam : match.awayTeam;
+  const dominantShort =
+    (dominantSide === 'home' ? match.homeShort : match.awayShort) || dominantTeam.slice(0, 3).toUpperCase();
+  const dominantWinProb = Math.max(homeProb, awayProb);
+  const doubleChanceProb = Math.min(95, Math.round(dominantWinProb + drawProb * 0.85));
+
+  const favOdds = dominantSide === 'home' ? match.odds.home : match.odds.away;
+  const oppOdds = dominantSide === 'home' ? match.odds.away : match.odds.home;
+  const homeFormPts = formPoints(match.homeForm || []);
+  const awayFormPts = formPoints(match.awayForm || []);
+  const favFormPts = dominantSide === 'home' ? homeFormPts : awayFormPts;
+  const oppFormPts = dominantSide === 'home' ? awayFormPts : homeFormPts;
+  const formDiff = favFormPts - oppFormPts;
+
+  const favXg = dominantSide === 'home' ? match.stats.xgHome : match.stats.xgAway;
+  const oppXg = dominantSide === 'home' ? match.stats.xgAway : match.stats.xgHome;
+  const xgDiff = Number((favXg - oppXg).toFixed(2));
+
+  const favEff = dominantSide === 'home' ? match.stats.efficiencyIndexHome : match.stats.efficiencyIndexAway;
+  const oppEff = dominantSide === 'home' ? match.stats.efficiencyIndexAway : match.stats.efficiencyIndexHome;
+  const effDiff = favEff - oppEff;
+
+  const isMajorLeague = isMajorFootballLeagueShared(match.league);
+
+  let score = 40;
+  score += Math.max(0, (dominantWinProb - 38) * 1.15);
+  score += Math.max(0, (doubleChanceProb - 68) * 0.45);
+  score += Math.max(-4, Math.min(9, formDiff * 0.85));
+  score += Math.max(-4, Math.min(8, xgDiff * 5.5));
+  score += Math.max(-3, Math.min(5, effDiff * 0.25));
+  if (favOdds >= 1.15 && favOdds <= 1.65 && oppOdds >= 3.2) {
+    score += 7;
+  } else if (favOdds > 1.65 && favOdds <= 1.95) {
+    score += 3;
+  }
+  if (isMajorLeague) score += 4;
+
+  const safetyScore = Math.max(35, Math.min(97, Math.round(score)));
+  const priorityTier: MatchPriorityTier =
+    safetyScore >= 76 || (dominantWinProb >= 60 && doubleChanceProb >= 80)
+      ? 'priority_safe'
+      : safetyScore >= 64 || dominantWinProb >= 53
+        ? 'high_edge'
+        : 'standard';
+
+  let safeMarketLabel = `${dominantShort} ou Nul (Double Chance)`;
+  let safeMarketOddsEstimate = Math.max(
+    1.12,
+    Number((1 / Math.min(0.89, doubleChanceProb / 100)).toFixed(2)),
+  );
+  if (dominantWinProb >= 64 && favOdds <= 1.68) {
+    safeMarketLabel = `${dominantShort} Victoire Directe`;
+    safeMarketOddsEstimate = favOdds;
+  } else if (doubleChanceProb < 74) {
+    safeMarketLabel = `${match.odds.overLine} / ${dominantShort} ou Nul`;
+    safeMarketOddsEstimate = Math.min(favOdds, match.odds.overOdds);
+  }
+
+  const formEdgeLabel =
+    formDiff >= 4
+      ? `Forme +${formDiff} pts`
+      : xgDiff >= 0.4
+        ? `xG +${xgDiff.toFixed(2)}`
+        : `${favFormPts}/15 pts forme`;
+
+  const reasonSummary = `Favori ${dominantTeam} (${dominantWinProb}% prob. · Double Chance ${doubleChanceProb}% · ${formEdgeLabel})`;
+
+  return {
+    safetyScore,
+    priorityTier,
+    dominantSide,
+    dominantTeam,
+    dominantWinProb,
+    doubleChanceProb,
+    safeMarketLabel,
+    safeMarketOddsEstimate,
+    formEdgeLabel,
+    isMajorLeague,
+    reasonSummary,
+  };
+}
 
 export const AVAILABLE_LEAGUES: { name: string; sport: SportId; country: string }[] = [
   { name: 'Ligue des Champions', sport: 'football', country: 'Europe' },

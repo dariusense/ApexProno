@@ -24,7 +24,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, isOfflineFirestoreError, OperationType } from '../firebase';
 import {
   MARKET_LABELS_FR,
   type DecisionEvaluation,
@@ -149,10 +149,12 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
       },
       (err) => {
         setSendError('Connexion au salon momentanément interrompue.');
-        try {
-          handleFirestoreError(err, OperationType.LIST, roomPath);
-        } catch {
-          // Non-fatal: already logged by handleFirestoreError
+        if (!isOfflineFirestoreError(err)) {
+          try {
+            handleFirestoreError(err, OperationType.LIST, roomPath);
+          } catch {
+            // Non-fatal: already logged by handleFirestoreError
+          }
         }
       },
     );
@@ -241,10 +243,12 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
       setShowAttachPicker(false);
     } catch (err) {
       setSendError('Impossible d’envoyer le message pour le moment.');
-      try {
-        handleFirestoreError(err, OperationType.CREATE, msgPath);
-      } catch {
-        // Non-fatal UI surface
+      if (!isOfflineFirestoreError(err)) {
+        try {
+          handleFirestoreError(err, OperationType.CREATE, msgPath);
+        } catch {
+          // Non-fatal UI surface
+        }
       }
     } finally {
       setIsSending(false);
@@ -258,10 +262,12 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
       await deleteDoc(doc(db, 'chatRooms', activeRoom, 'messages', msgId));
     } catch (err) {
       setSendError('Impossible de supprimer ce message.');
-      try {
-        handleFirestoreError(err, OperationType.DELETE, msgPath);
-      } catch {
-        // Non-fatal UI surface
+      if (!isOfflineFirestoreError(err)) {
+        try {
+          handleFirestoreError(err, OperationType.DELETE, msgPath);
+        } catch {
+          // Non-fatal UI surface
+        }
       }
     }
   };

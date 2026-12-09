@@ -255,6 +255,57 @@
         "confidence",
         "createdAt"
       ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Journal d'activité utilisateur en temps réel consultable uniquement par l'administrateur.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "maxLength": 160,
+          "format": "email"
+        },
+        "userName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "action": {
+          "type": "string",
+          "enum": ["auth_login", "ai_decision", "save_pick", "toggle_alert", "ai_analysis", "admin_update"]
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "matchId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "userEmail",
+        "userName",
+        "action",
+        "label",
+        "matchId",
+        "details",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -281,6 +332,12 @@
         "$ref": "#/entities/ChatMessage"
       },
       "description": "Messages partagés en temps réel par les utilisateurs inscrits dans chaque salon sportif."
+    },
+    "/activityLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/ActivityLog"
+      },
+      "description": "Journal des mouvements utilisateurs réservé à l'administration."
     }
   }
 }

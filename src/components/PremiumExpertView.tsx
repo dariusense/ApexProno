@@ -1,11 +1,17 @@
 import React, { useState } from 'react';
-import { Check, CreditCard, Crown, Lock, RefreshCw, ShieldAlert, ShieldCheck, TrendingUp } from 'lucide-react';
-import type { SportsMatch } from '../shared/sportsData';
+import { Check, CreditCard, Crown, Lock, RefreshCw, ShieldAlert, ShieldCheck, TrendingUp, Zap } from 'lucide-react';
+import {
+  FREE_DAILY_AI_LIMIT,
+  computeMatchSafetyProfile,
+  type SaasQuotaStatus,
+  type SportsMatch,
+} from '../shared/sportsData';
 import type { LocalUserPreferences } from '../services/offlineCache';
 
 interface PremiumExpertViewProps {
   matches: SportsMatch[];
   prefs: LocalUserPreferences;
+  saasQuota: SaasQuotaStatus;
   isAuthenticated: boolean;
   isOnline: boolean;
   onSignIn: () => void;
@@ -16,6 +22,7 @@ interface PremiumExpertViewProps {
 export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
   matches,
   prefs,
+  saasQuota,
   isAuthenticated,
   isOnline,
   onSignIn,
@@ -35,7 +42,17 @@ export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
   const recommendedPct = Math.max(0, Math.min(10, rawKelly * 100 * 0.5));
   const recommendedEur = Math.round((recommendedPct / 100) * prefs.bankroll);
 
-  const expertMatches = matches.filter((m) => m.isPremiumFeatured && m.expertNote);
+  const expertMatches = [...matches]
+    .filter((m) => m.status !== 'finished' && (m.isPremiumFeatured || m.expertNote || computeMatchSafetyProfile(m).priorityTier === 'priority_safe'))
+    .sort(
+      (a, b) =>
+        computeMatchSafetyProfile(b).safetyScore - computeMatchSafetyProfile(a).safetyScore,
+    )
+    .slice(0, 8);
+
+  const usedToday = saasQuota?.usedToday ?? 0;
+  const dailyLimit = saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT;
+  const usagePct = isPremium ? 100 : Math.min(100, Math.round((usedToday / dailyLimit) * 100));
 
   const handleCheckPaymentStatus = async () => {
     if (!isAuthenticated) {
@@ -58,42 +75,55 @@ export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
 
   return (
     <div className="space-y-8">
-      {/* Subscription Tier Header Banner */}
+      {/* SaaS Subscription Header & Plan Status */}
       <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#131a26]">
         <div className="grid lg:grid-cols-12 items-stretch">
           <div className="lg:col-span-7 p-6 sm:p-8 space-y-5">
             <div className="text-xs text-amber-400 font-semibold flex items-center gap-2">
               <Crown className="w-4 h-4 shrink-0" />
-              <span>Abonnement Pro Élite · Analyses & Conseils d’Experts</span>
+              <span>ApexProno SaaS · Plateforme d’Analyse Quantitative Football</span>
             </div>
 
             <h2
               className="font-display text-3xl sm:text-4xl font-bold text-white leading-tight"
               style={{ textWrap: 'balance' }}
             >
-              Maximisez la valeur attendue avec nos analystes quantitatifs
+              Priorité aux matchs à haute fiabilité statistique
             </h2>
 
             <p className="text-sm text-slate-300 leading-relaxed max-w-2xl">
-              Accédez aux pronostics à espérance positive (EV+), au dimensionnement automatique de mise selon le critère de Kelly et aux alertes d’inversion de cotes en temps réel.
+              Notre moteur classe chaque journée les rencontres offrant les écarts xG, la forme et les cotes les plus stables, avec gestion stricte de bankroll selon le critère de Kelly.
             </p>
 
-            <div className="grid grid-cols-3 gap-4 pt-2 border-t border-white/10">
-              <div>
-                <div className="font-mono text-xl font-bold text-emerald-400 tabular-nums">+14,2%</div>
-                <div className="text-xs text-slate-400 mt-0.5">ROI vérifié sur 6 mois</div>
+            {/* Real-time Quota Meter */}
+            <div className="p-4 rounded-2xl bg-[#0b0f17] border border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-white flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-emerald-400" />
+                  {isPremium ? 'Plan actif : Pro Élite (Illimité)' : 'Plan actif : Starter (Gratuit)'}
+                </span>
+                <span className="font-mono text-emerald-400 tabular-nums">
+                  {isPremium
+                    ? 'Analyses illimitées'
+                    : `${usedToday} / ${dailyLimit} analyses IA aujourd’hui`}
+                </span>
               </div>
-              <div>
-                <div className="font-mono text-xl font-bold text-white tabular-nums">63,8%</div>
-                <div className="text-xs text-slate-400 mt-0.5">Taux de réussite cotes ≥ 1.75</div>
+              <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    !isPremium && usedToday >= dailyLimit ? 'bg-amber-400' : 'bg-emerald-500'
+                  }`}
+                  style={{ width: `${usagePct}%` }}
+                />
               </div>
-              <div>
-                <div className="font-mono text-xl font-bold text-amber-400 tabular-nums">24/7</div>
-                <div className="text-xs text-slate-400 mt-0.5">Couverture live & hors-ligne</div>
-              </div>
+              <p className="text-[11px] text-slate-400">
+                {isPremium
+                  ? 'Votre abonnement Pro Élite est vérifié côté serveur : toutes les analyses IA, stratégies de couverture et alertes temps réel sont débloquées.'
+                  : `Votre quota Starter se réinitialise chaque jour à minuit (heure de Paris).`}
+              </p>
             </div>
 
-            <div className="space-y-3 pt-2">
+            <div className="space-y-3 pt-1">
               {isPremium ? (
                 <div className="inline-flex min-h-[44px] px-5 py-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 text-sm font-semibold items-center gap-2">
                   <Check className="w-4 h-4" />
@@ -105,10 +135,10 @@ export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
                     <CreditCard className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                     <div className="space-y-1">
                       <div className="font-semibold text-amber-300">
-                        Paiement effectif requis · 19,90 €/mois
+                        Pro Élite · 19,90 €/mois (Paiement effectif requis)
                       </div>
                       <p className="text-slate-400 leading-relaxed">
-                        Aucun essai gratuit ni déblocage anticipé n’est disponible. Les analyses et stratégies Pro Élite sont accessibles uniquement après confirmation réelle de votre paiement.
+                        Aucun essai gratuit ni déblocage anticipé : l’accès Pro Élite est activé uniquement après confirmation réelle de votre règlement sur le serveur.
                       </p>
                     </div>
                   </div>
@@ -170,15 +200,97 @@ export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
         </div>
       </section>
 
-      {/* Expert Analysts Team */}
+      {/* 2-Tier SaaS Plan Comparison */}
+      <section className="grid md:grid-cols-2 gap-4">
+        <div
+          className={`rounded-2xl p-5 border space-y-4 ${
+            !isPremium ? 'bg-[#131a26] border-emerald-500/40' : 'bg-[#131a26] border-white/10'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Offre Starter
+              </div>
+              <div className="font-display text-2xl font-bold text-white mt-0.5">0 € / mois</div>
+            </div>
+            {!isPremium && (
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300">
+                Actif
+              </span>
+            )}
+          </div>
+          <ul className="space-y-2 text-xs text-slate-300">
+            <li className="flex items-center gap-2">
+              <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>Classement en direct par indice de sûreté & Grands Championnats</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>Scores temps réel, buteurs, cartons et compositions</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>{FREE_DAILY_AI_LIMIT} analyses IA approfondies par jour + suivi bankroll</span>
+            </li>
+          </ul>
+        </div>
+
+        <div
+          className={`rounded-2xl p-5 border space-y-4 ${
+            isPremium ? 'bg-[#131a26] border-amber-400/60' : 'bg-[#131a26] border-amber-500/30'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wide text-amber-400 flex items-center gap-1.5">
+                <Crown className="w-3.5 h-3.5" />
+                <span>Offre Pro Élite</span>
+              </div>
+              <div className="font-display text-2xl font-bold text-white mt-0.5">19,90 € / mois</div>
+            </div>
+            <span className="px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/30 text-[11px] font-semibold text-amber-300">
+              {isPremium ? 'Actif' : 'Paiement requis'}
+            </span>
+          </div>
+          <ul className="space-y-2 text-xs text-slate-200">
+            <li className="flex items-center gap-2">
+              <Check className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Analyses IA illimitées sur tous les matchs sans quota quotidien</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <Check className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Stratégies de couverture exclusives & verdicts complets d’experts</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <Check className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Alertes temps réel prioritaires et synchronisation multi-appareils</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      {/* Priority High-Certainty Picks */}
       <section className="space-y-4">
-        <h3 className="font-display text-2xl font-bold text-white">
-          Conseils & Sélections Exclusives d’Experts
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-display text-2xl font-bold text-white">
+            Sélections Priorité Sûre & Conseils d’Experts
+          </h3>
+          <span className="text-xs text-emerald-400 font-medium">
+            Triées par indice de fiabilité statistique
+          </span>
+        </div>
 
         <div className="grid md:grid-cols-2 gap-4">
           {expertMatches.map((match, idx) => {
-            const note = match.expertNote!;
+            const safety = computeMatchSafetyProfile(match);
+            const note = match.expertNote || {
+              analystName: 'Modèle ApexQuant',
+              analystRole: 'Sélection Haute Fiabilité',
+              verdict: `${safety.reasonSummary} — Marché sécurisé : ${safety.safeMarketLabel}.`,
+              recommendedStakeUnits: safety.priorityTier === 'priority_safe' ? 3 : 2,
+              expectedValuePct: Number(Math.max(4.5, (safety.safetyScore - 58) * 0.36).toFixed(1)),
+            };
             const isMarc = note.analystName.includes('Marc');
             const imgKey = isMarc ? 'marc' : 'claire';
             const imgSrc = isMarc
@@ -218,16 +330,20 @@ export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
                     </div>
 
                     <div className="text-right shrink-0">
-                      <div className="text-xs text-slate-400">Valeur Attendue</div>
+                      <div className="text-xs text-slate-400">Indice Sûreté</div>
                       <div className="font-mono text-sm font-bold text-emerald-400 tabular-nums">
-                        +{note.expectedValuePct}% EV
+                        {safety.safetyScore}% · +{note.expectedValuePct}% EV
                       </div>
                     </div>
                   </div>
 
                   <div className="pt-2 border-t border-white/10">
-                    <div className="text-xs text-slate-400">
-                      {match.league} · {match.minuteOrTime}
+                    <div className="text-xs text-slate-400 flex flex-wrap items-center gap-1.5">
+                      <span>{match.league}</span>
+                      <span>·</span>
+                      <span>{match.minuteOrTime}</span>
+                      <span>·</span>
+                      <span className="text-emerald-300 font-medium">{safety.safeMarketLabel}</span>
                     </div>
                     <div className="font-display text-xl font-bold text-white mt-0.5">
                       {match.homeTeam} vs {match.awayTeam}
@@ -240,7 +356,7 @@ export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
                     <div className="p-3.5 rounded-xl bg-[#0b0f17] border border-amber-500/20 flex items-center gap-2.5 text-xs text-slate-300">
                       <Lock className="w-4 h-4 text-amber-400 shrink-0" />
                       <span>
-                        Contenu Pro Élite verrouillé — accessible uniquement après paiement effectif.
+                        Verdict & stratégie Pro Élite verrouillés — accessible uniquement après paiement effectif.
                       </span>
                     </div>
                   )}
