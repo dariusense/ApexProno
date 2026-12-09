@@ -24,7 +24,6 @@ import {
   Crown,
   Flame,
   Globe,
-  MessageSquare,
   Radio,
   RefreshCw,
   Shield,
@@ -49,7 +48,6 @@ import {
   type AppLanguage,
   type DeepAnalysisResult,
   type DecisionEvaluation,
-  type MatchCategory,
   type MatchesFeedResponse,
   type SaasQuotaStatus,
   type SportsMatch,
@@ -69,18 +67,15 @@ import { MatchDetailSheet } from './components/MatchDetailSheet';
 import { PremiumExpertView } from './components/PremiumExpertView';
 import { AlertsCenterView } from './components/AlertsCenterView';
 import { ProfileAndOfflineView } from './components/ProfileAndOfflineView';
-import { ChatRoomView } from './components/ChatRoomView';
 import { StartupSplash } from './components/StartupSplash';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { logUserActivity } from './services/activityLogger';
 
-type TabKey = 'pronostics' | 'chat' | 'analyses' | 'alertes' | 'profil' | 'admin';
+type TabKey = 'pronostics' | 'analyses' | 'alertes' | 'profil' | 'admin';
 
-const TIER_FILTERS: { id: 'all' | 'priority_safe' | 'major' | 'high_prob'; label: string }[] = [
-  { id: 'all', label: 'Tous Football' },
+const TIER_FILTERS: { id: 'priority_safe' | 'high_prob'; label: string }[] = [
   { id: 'priority_safe', label: 'Priorité Gains Sûrs' },
-  { id: 'major', label: 'Grands Championnats' },
-  { id: 'high_prob', label: 'Forte Analyse (≥58%)' },
+  { id: 'high_prob', label: 'Fortes Analyses' },
 ];
 
 function isMajorLeagueName(league: string): boolean {
@@ -139,11 +134,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('pronostics');
   const [language, setLanguage] = useState<AppLanguage>(() => offlineCache.getLanguage());
   const t = UI_TRANSLATIONS[language];
-  const [tierFilter, setTierFilter] = useState<'all' | 'priority_safe' | 'major' | 'high_prob'>('all');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | MatchCategory>('all');
-  const [leagueFilter, setLeagueFilter] = useState<string>('all');
-  const [dateFilter, setDateFilter] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<'upcoming' | 'trending' | 'favorites'>('upcoming');
+  const [tierFilter, setTierFilter] = useState<'priority_safe' | 'high_prob'>('priority_safe');
+  const [dateFilter, setDateFilter] = useState<'today' | 'tomorrow'>('today');
 
   const [matches, setMatches] = useState<SportsMatch[]>(() => offlineCache.getMatches());
   const [parisDate, setParisDate] = useState<string>(() => offlineCache.getParisDate());
@@ -153,7 +145,6 @@ export default function App() {
   const [isRefreshingMatches, setIsRefreshingMatches] = useState(false);
 
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
-  const [shareMatchToChat, setShareMatchToChat] = useState<SportsMatch | null>(null);
 
   const [evaluations, setEvaluations] = useState<Record<string, DecisionEvaluation>>(() =>
     offlineCache.getEvaluations(),
@@ -1130,105 +1121,83 @@ export default function App() {
     });
   }, [matches, alertSubs, permission, requestPushPermission, dispatchAlert]);
 
-  // Upcoming football matches only (Image 3 main Pronostics grid)
+  // Upcoming football matches only
   const upcomingMatchesList = useMemo(
     () => matches.filter((m) => m.sport === 'football' && m.status === 'upcoming'),
     [matches],
   );
 
-  const calendarDates = useMemo(() => {
-    const map = new Map<string, { date: string; label: string; count: number }>();
-    for (const m of upcomingMatchesList) {
-      if (!m.matchDate) continue;
-      const existing = map.get(m.matchDate);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        map.set(m.matchDate, {
-          date: m.matchDate,
-          label: m.matchDateLabel || m.matchDate,
-          count: 1,
-        });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
-  }, [upcomingMatchesList]);
-
-  const availableLeagues = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const m of upcomingMatchesList) {
-      if (tierFilter === 'major' && !isMajorLeagueName(m.league)) continue;
-      if (
-        tierFilter === 'priority_safe' &&
-        computeMatchSafetyProfile(m).priorityTier !== 'priority_safe'
-      ) {
-        continue;
-      }
-      if (
-        tierFilter === 'high_prob' &&
-        Math.max(m.aiBaselineWinProb.home, m.aiBaselineWinProb.away) < 58
-      ) {
-        continue;
-      }
-      if (categoryFilter !== 'all' && (m.category || 'club') !== categoryFilter) continue;
-      counts.set(m.league, (counts.get(m.league) || 0) + 1);
-    }
-    return Array.from(counts.entries())
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [upcomingMatchesList, tierFilter, categoryFilter]);
+  const { todayIso, tomorrowIso, todayCount, tomorrowCount } = useMemo(() => {
+    const baseToday =
+      parisDate && /^\d{4}-\d{2}-\d{2}$/.test(parisDate)
+        ? parisDate
+        : new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Europe/Paris',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(new Date());
+    const [y, m, d] = baseToday.split('-').map(Number);
+    const tomorrowUtc = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + 1));
+    const baseTomorrow = tomorrowUtc.toISOString().slice(0, 10);
+    return {
+      todayIso: baseToday,
+      tomorrowIso: baseTomorrow,
+      todayCount: upcomingMatchesList.filter((item) => item.matchDate === baseToday).length,
+      tomorrowCount: upcomingMatchesList.filter((item) => item.matchDate === baseTomorrow).length,
+    };
+  }, [parisDate, upcomingMatchesList]);
 
   const filteredMatches = useMemo(() => {
     const getFavScore = (m: SportsMatch) =>
       (prefs.favoriteLeagues.includes(m.league) ? 2 : 0) +
       (prefs.favoriteSports.includes(m.sport) ? 1 : 0);
 
+    const targetDateIso = dateFilter === 'today' ? todayIso : tomorrowIso;
+
     const list = upcomingMatchesList.filter((m) => {
-      if (tierFilter === 'major' && !isMajorLeagueName(m.league)) return false;
-      if (
-        tierFilter === 'priority_safe' &&
-        computeMatchSafetyProfile(m).priorityTier !== 'priority_safe'
-      ) {
-        return false;
+      if (m.matchDate !== targetDateIso) return false;
+      const safety = computeMatchSafetyProfile(m);
+      if (tierFilter === 'priority_safe') {
+        return safety.priorityTier === 'priority_safe';
       }
-      if (
-        tierFilter === 'high_prob' &&
-        Math.max(m.aiBaselineWinProb.home, m.aiBaselineWinProb.away) < 58
-      ) {
-        return false;
-      }
-      if (categoryFilter !== 'all' && (m.category || 'club') !== categoryFilter) return false;
-      if (leagueFilter !== 'all' && m.league !== leagueFilter) return false;
-      if (dateFilter !== 'all' && m.matchDate !== dateFilter) return false;
-      if (statusFilter === 'trending') {
-        return Boolean(m.isTrending || (m.trendingScore ?? 0) >= 65);
-      }
-      if (statusFilter === 'favorites') {
-        return prefs.favoriteLeagues.includes(m.league) || prefs.favoriteSports.includes(m.sport);
-      }
-      return true;
+      return safety.priorityTier !== 'priority_safe';
     });
 
+    if (tierFilter === 'priority_safe') {
+      return [...list].sort((a, b) => {
+        const safeA = computeMatchSafetyProfile(a).safetyScore + getFavScore(a) * 2;
+        const safeB = computeMatchSafetyProfile(b).safetyScore + getFavScore(b) * 2;
+        if (safeB !== safeA) return safeB - safeA;
+        const rankA = rankings[a.id]?.personalizationScore ?? -1;
+        const rankB = rankings[b.id]?.personalizationScore ?? -1;
+        if (rankA !== rankB) return rankB - rankA;
+        return a.minuteOrTime.localeCompare(b.minuteOrTime);
+      });
+    }
+
     return [...list].sort((a, b) => {
-      const rankA = rankings[a.id]?.personalizationScore ?? -1;
-      const rankB = rankings[b.id]?.personalizationScore ?? -1;
-      if (rankA !== rankB) return rankB - rankA;
-      const safeA = computeMatchSafetyProfile(a).safetyScore + getFavScore(a) * 2;
-      const safeB = computeMatchSafetyProfile(b).safetyScore + getFavScore(b) * 2;
-      if (safeB !== safeA) return safeB - safeA;
-      const trendDiff = (b.trendingScore ?? 0) - (a.trendingScore ?? 0);
-      if (trendDiff !== 0) return trendDiff;
-      const dateCmp = a.matchDate.localeCompare(b.matchDate);
-      if (dateCmp !== 0) return dateCmp;
+      const scoreA =
+        (isMajorLeagueName(a.league) ? 18 : 0) +
+        (a.stats.xgHome + a.stats.xgAway) * 5 +
+        (a.trendingScore ?? 0) * 0.05 +
+        computeMatchSafetyProfile(a).safetyScore * 0.5 +
+        getFavScore(a) * 2;
+      const scoreB =
+        (isMajorLeagueName(b.league) ? 18 : 0) +
+        (b.stats.xgHome + b.stats.xgAway) * 5 +
+        (b.trendingScore ?? 0) * 0.05 +
+        computeMatchSafetyProfile(b).safetyScore * 0.5 +
+        getFavScore(b) * 2;
+      if (scoreB !== scoreA) return scoreB - scoreA;
       return a.minuteOrTime.localeCompare(b.minuteOrTime);
     });
   }, [
     upcomingMatchesList,
     tierFilter,
-    categoryFilter,
-    leagueFilter,
     dateFilter,
-    statusFilter,
+    todayIso,
+    tomorrowIso,
     rankings,
     prefs.favoriteLeagues,
     prefs.favoriteSports,
@@ -1253,29 +1222,11 @@ export default function App() {
     return upcomingSorted[0] || footballList[0];
   }, [matches]);
 
-  // Image 1: Live-only football matches strictly matching saved configuration
+  // Live-only football matches strictly matching saved configuration
   const liveTickerMatches = useMemo(() => {
     const liveOnly = matches.filter((m) => m.sport === 'football' && m.status === 'live');
     const configured = liveOnly.filter((m) => {
       if (prefs.favoriteLeagues.length > 0 && !prefs.favoriteLeagues.includes(m.league)) {
-        return false;
-      }
-      if (tierFilter === 'major' && !isMajorLeagueName(m.league)) {
-        return false;
-      }
-      if (
-        tierFilter === 'priority_safe' &&
-        computeMatchSafetyProfile(m).priorityTier !== 'priority_safe'
-      ) {
-        return false;
-      }
-      if (
-        tierFilter === 'high_prob' &&
-        Math.max(m.aiBaselineWinProb.home, m.aiBaselineWinProb.away) < 58
-      ) {
-        return false;
-      }
-      if (categoryFilter !== 'all' && (m.category || 'club') !== categoryFilter) {
         return false;
       }
       return true;
@@ -1285,7 +1236,7 @@ export default function App() {
         computeMatchSafetyProfile(b).safetyScore - computeMatchSafetyProfile(a).safetyScore ||
         (b.trendingScore ?? 0) - (a.trendingScore ?? 0),
     );
-  }, [matches, prefs.favoriteLeagues, tierFilter, categoryFilter]);
+  }, [matches, prefs.favoriteLeagues]);
   const liveTickerIsLive = liveTickerMatches.length > 0;
 
   const selectedMatch = useMemo(
@@ -1453,7 +1404,9 @@ export default function App() {
           <div className="text-xs text-emerald-300 font-medium truncate">
             {evalItem
               ? `IA : ${evalItem.recommendedMarketLabel} · Mise ${evalItem.kellyStakePct}%`
-              : `Option Sûre : ${safety.safeMarketLabel} (~${safety.doubleChanceProb}%)`}
+              : safety.priorityTier === 'priority_safe'
+                ? `Option Sûre : ${safety.safeMarketLabel} (~${safety.doubleChanceProb}%)`
+                : `Analyse Tactique : xG ${(match.stats.xgHome + match.stats.xgAway).toFixed(2)} · ${safety.safeMarketLabel}`}
           </div>
         </div>
 
@@ -1468,18 +1421,6 @@ export default function App() {
           >
             <span>{t.statsAndAi}</span>
             <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setShareMatchToChat(match);
-              setActiveTab('chat');
-            }}
-            aria-label={`Partager ${match.homeTeam} vs ${match.awayTeam} dans le chat`}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border bg-white/5 border-white/10 text-slate-300 hover:bg-white/10 transition-colors"
-          >
-            <MessageSquare className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -1534,17 +1475,6 @@ export default function App() {
               }`}
             >
               {t.navPredictions}
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('chat')}
-              className={`whitespace-nowrap shrink-0 transition-colors ${
-                activeTab === 'chat'
-                  ? 'text-emerald-400 underline underline-offset-8'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              {t.navChat}
             </button>
             <button
               type="button"
@@ -1892,165 +1822,50 @@ export default function App() {
               </div>
             </div>
 
-            {/* Calendrier & Filtres */}
+            {/* Calendrier (Aujourd’hui & Demain) & Priorité Analyses */}
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs text-slate-300">
-                  <Calendar className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span className="font-semibold text-white">{t.calendarTitle}</span>
-                  {parisDate && (
-                    <span className="text-slate-400 font-mono tabular-nums">· {parisDate}</span>
-                  )}
-                  {lastSync && (
-                    <span className="text-slate-400">
-                      · {t.updatedAt}{' '}
-                      <span className="font-mono text-slate-200 tabular-nums">
-                        {new Date(lastSync).toLocaleTimeString(
-                          language === 'en' ? 'en-GB' : language === 'es' ? 'es-ES' : 'fr-FR',
-                          {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          },
-                        )}
-                      </span>
-                    </span>
-                  )}
-                </div>
-
+              {/* Section 2: Uniquement Aujourd'hui et Demain */}
+              <div className="w-full max-w-full min-w-0 grid grid-cols-2 gap-1.5 p-1 bg-[#131a26] border border-white/10 rounded-xl">
                 <button
                   type="button"
-                  disabled={!isOnline || isRefreshingMatches}
-                  onClick={() => fetchMatches(true)}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#131a26] border border-white/10 text-xs font-medium text-emerald-300 hover:bg-white/5 disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors"
+                  onClick={() => setDateFilter('today')}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap truncate ${
+                    dateFilter === 'today'
+                      ? 'bg-emerald-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingMatches ? 'animate-spin' : ''}`} />
-                  <span>{isRefreshingMatches ? t.refreshingCalendar : t.refreshCalendar}</span>
+                  {t.todayLabel} ({todayCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDateFilter('tomorrow')}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap truncate ${
+                    dateFilter === 'tomorrow'
+                      ? 'bg-emerald-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {t.tomorrowLabel} ({tomorrowCount})
                 </button>
               </div>
 
-              {calendarDates.length > 0 && (
-                <div className="w-full max-w-full min-w-0 flex items-center gap-1.5 p-1 bg-[#131a26] border border-white/10 rounded-xl overflow-x-auto no-scrollbar">
+              {/* Section 3: Uniquement Priorité Gains Sûrs et Fortes Analyses */}
+              <div className="w-full sm:w-auto max-w-full min-w-0 grid grid-cols-2 sm:inline-grid gap-1.5 p-1 bg-[#131a26] border border-white/10 rounded-xl">
+                {TIER_FILTERS.map((f) => (
                   <button
+                    key={f.id}
                     type="button"
-                    onClick={() => setDateFilter('all')}
-                    className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      dateFilter === 'all'
+                    onClick={() => setTierFilter(f.id)}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap truncate ${
+                      tierFilter === f.id
                         ? 'bg-emerald-500 text-slate-950 font-semibold'
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    {t.allCalendar} ({upcomingMatchesList.length})
+                    {f.label}
                   </button>
-                  {calendarDates.map((d) => (
-                    <button
-                      key={d.date}
-                      type="button"
-                      onClick={() => setDateFilter(d.date)}
-                      className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        dateFilter === d.date
-                          ? 'bg-white/15 text-white font-semibold'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {d.label} ({d.count})
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0">
-                <div className="w-full sm:w-auto max-w-full min-w-0 flex items-center gap-1 p-1 bg-[#131a26] border border-white/10 rounded-xl overflow-x-auto no-scrollbar">
-                  {TIER_FILTERS.map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => {
-                        setTierFilter(f.id);
-                        setLeagueFilter('all');
-                      }}
-                      className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        tierFilter === f.id
-                          ? 'bg-emerald-500 text-slate-950 font-semibold'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Image 3: Strict Upcoming-only filter pills */}
-                <div className="w-full sm:w-auto max-w-full min-w-0 flex items-center gap-1 p-1 bg-[#131a26] border border-white/10 rounded-xl overflow-x-auto no-scrollbar">
-                  {(
-                    [
-                      { id: 'upcoming', label: `${t.statusUpcoming} (${upcomingMatchesList.length})` },
-                      { id: 'trending', label: t.statusTrending },
-                      { id: 'favorites', label: t.statusFavorites },
-                    ] as const
-                  ).map((st) => (
-                    <button
-                      key={st.id}
-                      type="button"
-                      onClick={() => setStatusFilter(st.id)}
-                      className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
-                        statusFilter === st.id
-                          ? 'bg-white/15 text-white font-semibold'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {st.id === 'upcoming' && <Calendar className="w-3.5 h-3.5 text-emerald-400" />}
-                      {st.id === 'trending' && <Flame className="w-3.5 h-3.5 text-amber-400" />}
-                      {st.id === 'favorites' && <Star className="w-3.5 h-3.5 text-amber-400" />}
-                      <span>{st.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Catégories & Championnats */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0">
-                <div className="w-full sm:w-auto max-w-full min-w-0 flex items-center gap-1 p-1 bg-[#131a26] border border-white/10 rounded-xl overflow-x-auto no-scrollbar">
-                  {(
-                    [
-                      { id: 'all', label: t.catAll },
-                      { id: 'club', label: t.catClubs },
-                      { id: 'international', label: t.catInternational },
-                      { id: 'friendly', label: t.catFriendly },
-                    ] as const
-                  ).map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => {
-                        setCategoryFilter(cat.id);
-                        setLeagueFilter('all');
-                      }}
-                      className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        categoryFilter === cat.id
-                          ? 'bg-white/15 text-white font-semibold'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {cat.label}
-                    </button>
-                  ))}
-                </div>
-
-                <select
-                  aria-label={t.allLeagues}
-                  value={leagueFilter}
-                  onChange={(e) => setLeagueFilter(e.target.value)}
-                  className="w-full sm:w-auto min-h-[42px] px-3.5 py-2 rounded-xl bg-[#131a26] border border-white/10 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 sm:min-w-[230px]"
-                >
-                  <option value="all">
-                    {t.allLeagues} ({availableLeagues.length})
-                  </option>
-                  {availableLeagues.map((lg) => (
-                    <option key={lg.name} value={lg.name}>
-                      {lg.name} ({lg.count})
-                    </option>
-                  ))}
-                </select>
+                ))}
               </div>
             </div>
 
@@ -2069,7 +1884,7 @@ export default function App() {
               </div>
             ) : filteredMatches.length === 0 ? (
               <div className="bg-[#131a26] border border-white/10 rounded-2xl p-6 sm:p-8 text-center space-y-3">
-                <Flame className="w-7 h-7 text-amber-400 mx-auto" />
+                <ShieldCheck className="w-7 h-7 text-emerald-400 mx-auto" />
                 <div className="space-y-1">
                   <h3 className="text-base font-semibold text-white">{t.emptyTitle}</h3>
                   <p className="text-xs text-slate-400 max-w-md mx-auto">{t.emptyFilterDesc}</p>
@@ -2077,30 +1892,19 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      setTierFilter('all');
-                      setCategoryFilter('all');
-                      setLeagueFilter('all');
-                      setDateFilter('all');
-                      setStatusFilter('trending');
-                    }}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-semibold hover:bg-amber-500/25 transition-colors inline-flex items-center gap-1.5"
+                    onClick={() => setTierFilter(tierFilter === 'priority_safe' ? 'high_prob' : 'priority_safe')}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-semibold hover:bg-emerald-500/25 transition-colors inline-flex items-center gap-1.5"
                   >
-                    <Flame className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{t.showTrendingBtn}</span>
+                    <span>
+                      {tierFilter === 'priority_safe' ? 'Voir Fortes Analyses' : 'Voir Priorité Gains Sûrs'}
+                    </span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setTierFilter('all');
-                      setCategoryFilter('all');
-                      setLeagueFilter('all');
-                      setDateFilter('all');
-                      setStatusFilter('upcoming');
-                    }}
+                    onClick={() => setDateFilter(dateFilter === 'today' ? 'tomorrow' : 'today')}
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-slate-200 text-xs font-semibold hover:bg-white/10 transition-colors"
                   >
-                    {t.showAllCalendarBtn}
+                    {dateFilter === 'today' ? `${t.tomorrowLabel} (${tomorrowCount})` : `${t.todayLabel} (${todayCount})`}
                   </button>
                 </div>
               </div>
@@ -2110,27 +1914,6 @@ export default function App() {
               </div>
             )}
           </div>
-        )}
-
-        {activeTab === 'chat' && (
-          <ChatRoomView
-            user={user}
-            authReady={authReady}
-            profileReady={profileReady}
-            displayName={displayName}
-            prefs={prefs}
-            matches={matches}
-            evaluations={evaluations}
-            isOnline={isOnline}
-            preselectedMatchToShare={shareMatchToChat}
-            onClearPreselectedShare={() => setShareMatchToChat(null)}
-            onOpenRegistration={handleOpenRegistration}
-            onCopyPick={(m, market, odds, confidence) => {
-              const stakeEur = Math.max(5, Math.round(0.02 * prefs.bankroll));
-              handleSavePick(m, market, odds, stakeEur, confidence);
-            }}
-            onSelectMatch={(m) => setSelectedMatchId(m.id)}
-          />
         )}
 
         {activeTab === 'analyses' && (
@@ -2197,6 +1980,12 @@ export default function App() {
             isOnline={isOnline}
           />
         )}
+
+        <footer className="pt-6 pb-2 border-t border-white/10 text-center space-y-1">
+          <p className="text-[11px] text-slate-400 italic leading-relaxed max-w-3xl mx-auto">
+            {t.footerGamblingNotice}
+          </p>
+        </footer>
       </main>
 
       {/* Mobile Fixed Bottom Tab Bar */}
@@ -2204,11 +1993,10 @@ export default function App() {
         aria-label="Navigation principale mobile"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0b0f17]/95 backdrop-blur-md border-t border-white/10 pb-safe"
       >
-        <div className={`grid ${isAdmin ? 'grid-cols-6' : 'grid-cols-5'} items-center h-15`}>
+        <div className={`grid ${isAdmin ? 'grid-cols-5' : 'grid-cols-4'} items-center h-15`}>
           {(
             [
               { key: 'pronostics', label: t.mobilePronos, icon: Activity },
-              { key: 'chat', label: t.mobileChat, icon: MessageSquare },
               { key: 'analyses', label: t.mobilePremium, icon: Crown },
               { key: 'alertes', label: t.mobileAlerts, icon: Bell },
               { key: 'profil', label: t.mobileProfile, icon: UserIcon },
@@ -2298,11 +2086,6 @@ export default function App() {
         onOpenPremium={() => {
           setSelectedMatchId(null);
           setActiveTab('analyses');
-        }}
-        onShareToChat={(m) => {
-          setSelectedMatchId(null);
-          setShareMatchToChat(m);
-          setActiveTab('chat');
         }}
       />
     </div>

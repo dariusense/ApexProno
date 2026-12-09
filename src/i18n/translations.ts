@@ -96,6 +96,9 @@ export interface UiStrings {
   liveTickerUpcomingFallback: string;
   liveTickerEmptyConfigured: string;
   scrollHintLabel: string;
+  todayLabel: string;
+  tomorrowLabel: string;
+  footerGamblingNotice: string;
 }
 
 export const UI_TRANSLATIONS: Record<AppLanguage, UiStrings> = {
@@ -191,6 +194,10 @@ export const UI_TRANSLATIONS: Record<AppLanguage, UiStrings> = {
     liveTickerUpcomingFallback: 'Matchs en direct (0)',
     liveTickerEmptyConfigured: 'Aucun match en direct selon votre configuration enregistrée.',
     scrollHintLabel: 'Glisser ↔',
+    todayLabel: 'Aujourd’hui',
+    tomorrowLabel: 'Demain',
+    footerGamblingNotice:
+      'Conformément à la réglementation sur les paris sportifs, les analyses statistiques ne constituent pas une incitation au jeu. Jouer comporte des risques (endettement, dépendance) : appelez le 09 74 75 13 13. Accès strictement réservé aux personnes âgées de 18 ans et plus (+18).',
   },
   en: {
     navPredictions: 'Predictions',
@@ -284,6 +291,10 @@ export const UI_TRANSLATIONS: Record<AppLanguage, UiStrings> = {
     liveTickerUpcomingFallback: 'Live Matches (0)',
     liveTickerEmptyConfigured: 'No live matches matching your saved configuration right now.',
     scrollHintLabel: 'Swipe ↔',
+    todayLabel: 'Today',
+    tomorrowLabel: 'Tomorrow',
+    footerGamblingNotice:
+      'In accordance with sports betting regulations, statistical insights are informational only. Gambling involves financial risk and addiction. Strictly restricted to individuals aged 18 years and older (18+).',
   },
   es: {
     navPredictions: 'Pronósticos',
@@ -377,5 +388,9 @@ export const UI_TRANSLATIONS: Record<AppLanguage, UiStrings> = {
     liveTickerUpcomingFallback: 'Partidos en vivo (0)',
     liveTickerEmptyConfigured: 'Ningún partido en vivo según tu configuración guardada.',
     scrollHintLabel: 'Deslizar ↔',
+    todayLabel: 'Hoy',
+    tomorrowLabel: 'Mañana',
+    footerGamblingNotice:
+      'De acuerdo con la normativa sobre apuestas deportivas, los análisis estadísticos son meramente informativos. El juego conlleva riesgos financieros y de adicción. Uso estrictamente reservado a mayores de 18 años (+18).',
   },
 };

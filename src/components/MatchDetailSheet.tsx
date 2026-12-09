@@ -68,7 +68,6 @@ interface MatchDetailSheetProps {
   ) => void;
   onToggleAlert: (match: SportsMatch) => void;
   onOpenPremium: () => void;
-  onShareToChat: (match: SportsMatch) => void;
 }
 
 const StatBarRow: React.FC<{
@@ -310,7 +309,6 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
   onSavePick,
   onToggleAlert,
   onOpenPremium,
-  onShareToChat,
 }) => {
   const t = UI_TRANSLATIONS[language];
   const [savedFeedback, setSavedFeedback] = useState(false);

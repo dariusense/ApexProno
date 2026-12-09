@@ -1779,8 +1779,8 @@ async function fetchRealTimeMatchesFromSportsFeed(forceRefresh = false): Promise
         return (b.trendingScore || 0) - (a.trendingScore || 0);
       });
 
-    // Football-only selection prioritizing high-certainty edges & Major Championships (up to 85 fixtures)
-    const MAX_MATCHES = 85;
+    // Football-only selection balancing high-certainty safe picks & deep tactical analytical fixtures
+    const MAX_MATCHES = 100;
     const selected: SportsMatch[] = [];
     const seenIds = new Set<string>();
     const leagueCounts = new Map<string, number>();
@@ -1818,26 +1818,48 @@ async function fetchRealTimeMatchesFromSportsFeed(forceRefresh = false): Promise
       pushMatch(m);
     }
 
-    // 1b. Highest-safety upcoming football matches today
-    const highestSafeToday = upcomingPool
-      .filter((m) => m.matchDate === today.isoDate)
-      .slice(0, 12);
-    for (const m of highestSafeToday) {
-      pushMatch(m);
-    }
-
-    // 2. Top safety & trending football matches per day across Today + 4 days ahead (days 0..4)
+    // 2. Balanced Priority-Safe AND Tactical/Analytical fixtures per day across Today + 4 days ahead (days 0..4)
     const fiveDayWindow = [0, 1, 2, 3, 4].map((offset) => getParisDateInfo(offset).isoDate);
-    for (const dayIso of fiveDayWindow) {
+    fiveDayWindow.forEach((dayIso, idx) => {
       const dayPool = upcomingPool.filter((m) => m.matchDate === dayIso);
-      let addedForDay = 0;
-      for (const m of dayPool) {
-        if (addedForDay >= 10 || selected.length >= MAX_MATCHES) break;
+      const safeCap = idx <= 1 ? 8 : 4;
+      const analyticalCap = idx <= 1 ? 8 : 4;
+
+      const daySafePool = dayPool.filter(
+        (m) => computeMatchSafetyProfile(m).priorityTier === 'priority_safe',
+      );
+      let addedSafe = 0;
+      for (const m of daySafePool) {
+        if (addedSafe >= safeCap || selected.length >= MAX_MATCHES) break;
         if ((leagueCounts.get(m.league) || 0) < 8 && pushMatch(m)) {
-          addedForDay += 1;
+          addedSafe += 1;
         }
       }
-    }
+
+      const dayAnalyticalPool = [...dayPool]
+        .filter((m) => computeMatchSafetyProfile(m).priorityTier !== 'priority_safe')
+        .sort((a, b) => {
+          const scoreA =
+            (isMajorFootballLeague(a.league) ? 20 : 0) +
+            (a.stats.xgHome + a.stats.xgAway) * 5 +
+            (a.trendingScore || 0) * 0.08 +
+            computeMatchSafetyProfile(a).safetyScore * 0.4;
+          const scoreB =
+            (isMajorFootballLeague(b.league) ? 20 : 0) +
+            (b.stats.xgHome + b.stats.xgAway) * 5 +
+            (b.trendingScore || 0) * 0.08 +
+            computeMatchSafetyProfile(b).safetyScore * 0.4;
+          return scoreB - scoreA;
+        });
+
+      let addedAnalytical = 0;
+      for (const m of dayAnalyticalPool) {
+        if (addedAnalytical >= analyticalCap || selected.length >= MAX_MATCHES) break;
+        if ((leagueCounts.get(m.league) || 0) < 8 && pushMatch(m)) {
+          addedAnalytical += 1;
+        }
+      }
+    });
 
     // 3. International & Friendly football fixtures
     const footballFriendlyAndIntl = [...upcomingPool, ...finishedPool].filter(
