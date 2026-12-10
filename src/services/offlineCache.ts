@@ -87,6 +87,7 @@ const KEYS = {
   UNLOCKED_MATCHES: 'apexprono_daily_unlocked_v1',
   LAST_SYNC: 'apexprono_last_sync_v4',
   LANGUAGE: 'apexprono_lang_v1',
+  OWNER_UID: 'apexprono_owner_uid_v1',
 };
 
 export const DEFAULT_PREFS: LocalUserPreferences = {
@@ -273,6 +274,30 @@ export const offlineCache = {
     const merged = Array.from(new Set([...serverIds, ...current])).filter(Boolean);
     writeJson(KEYS.UNLOCKED_MATCHES, { parisDate, matchIds: merged });
     return merged;
+  },
+
+  getOwnerUid: (): string | null => readJson<string | null>(KEYS.OWNER_UID, null),
+  setOwnerUid: (uid: string | null) => {
+    try {
+      if (!uid) {
+        localStorage.removeItem(KEYS.OWNER_UID);
+      } else {
+        writeJson(KEYS.OWNER_UID, uid);
+      }
+    } catch {
+      // ignore
+    }
+  },
+  clearUserSessionData: () => {
+    try {
+      localStorage.removeItem(KEYS.PICKS);
+      localStorage.removeItem(KEYS.ALERTS);
+      localStorage.removeItem(KEYS.FOLLOWED_MATCHES);
+      localStorage.removeItem(KEYS.UNLOCKED_MATCHES);
+      localStorage.removeItem(KEYS.OWNER_UID);
+    } catch {
+      // ignore
+    }
   },
 };
 

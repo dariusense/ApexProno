@@ -60,7 +60,10 @@ service cloud.firestore {
           'pushAlertsEnabled',
           'subscriptionTier',
           'createdAt',
-          'updatedAt'
+          'updatedAt',
+          'dailyQuotaDate',
+          'dailyUnlockedMatchIds',
+          'followedMatchIds'
         ])
         && isValidId(data.uid)
         && data.uid == userId
@@ -78,7 +81,10 @@ service cloud.firestore {
         && data.pushAlertsEnabled is bool
         && data.subscriptionTier in ['free', 'premium']
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && (!('dailyQuotaDate' in data.keys()) || (data.dailyQuotaDate is string && data.dailyQuotaDate.size() == 10 && data.dailyQuotaDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!('dailyUnlockedMatchIds' in data.keys()) || (data.dailyUnlockedMatchIds is list && data.dailyUnlockedMatchIds.size() <= 3 && (data.dailyUnlockedMatchIds.size() == 0 || (data.dailyUnlockedMatchIds[0] is string && data.dailyUnlockedMatchIds[0].size() >= 1 && data.dailyUnlockedMatchIds[0].size() <= 64))))
+        && (!('followedMatchIds' in data.keys()) || (data.followedMatchIds is list && data.followedMatchIds.size() <= 30 && (data.followedMatchIds.size() == 0 || (data.followedMatchIds[0] is string && data.followedMatchIds[0].size() >= 1 && data.followedMatchIds[0].size() <= 64))));
     }
 
     function isValidSavedPick(data, userId, pickId) {
@@ -332,7 +338,39 @@ service cloud.firestore {
           (
             isOwner(userId)
             && incoming().subscriptionTier == existing().subscriptionTier
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'riskProfile', 'favoriteSports', 'favoriteLeagues', 'bankroll', 'pushAlertsEnabled', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'riskProfile',
+              'favoriteSports',
+              'favoriteLeagues',
+              'bankroll',
+              'pushAlertsEnabled',
+              'dailyQuotaDate',
+              'dailyUnlockedMatchIds',
+              'followedMatchIds',
+              'updatedAt'
+            ])
+            && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['dailyQuotaDate', 'dailyUnlockedMatchIds'])
+              || (
+                'dailyQuotaDate' in incoming().keys()
+                && 'dailyUnlockedMatchIds' in incoming().keys()
+                && (
+                  !('dailyQuotaDate' in existing().keys())
+                  || (
+                    incoming().dailyQuotaDate == existing().dailyQuotaDate
+                    && (
+                      !('dailyUnlockedMatchIds' in existing().keys())
+                      || (
+                        incoming().dailyUnlockedMatchIds.size() >= existing().dailyUnlockedMatchIds.size()
+                        && incoming().dailyUnlockedMatchIds.hasAll(existing().dailyUnlockedMatchIds)
+                      )
+                    )
+                  )
+                  || incoming().dailyQuotaDate > existing().dailyQuotaDate
+                )
+              )
+            )
           )
           ||
           (

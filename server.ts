@@ -104,6 +104,12 @@ function extractGeminiError(err: unknown): { status: number; message: string } {
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  next();
+});
 
 const MATCHES_CACHE_TTL_MS = 8 * 1000; // 8s live scoreboard & finished results cache
 const MATCH_DETAILS_CACHE_TTL_MS = 8 * 1000; // 8s live stats, lineups & events cache
@@ -209,9 +215,26 @@ async function resolveVerifiedUserSaaSStatus(req: express.Request): Promise<{
       return { subjectKey: `uid:${uid}`, uid, plan: 'free' };
     }
     const data = (await resp.json()) as {
-      fields?: { subscriptionTier?: { stringValue?: string } };
+      fields?: {
+        subscriptionTier?: { stringValue?: string };
+        dailyQuotaDate?: { stringValue?: string };
+        dailyUnlockedMatchIds?: {
+          arrayValue?: { values?: Array<{ stringValue?: string }> };
+        };
+      };
     };
     const tierVal = data.fields?.subscriptionTier?.stringValue;
+    const firestoreQuotaDate = data.fields?.dailyQuotaDate?.stringValue;
+    const todayIso = getParisDateInfo(0).isoDate;
+    if (firestoreQuotaDate === todayIso) {
+      const firestoreUnlocked = (data.fields?.dailyUnlockedMatchIds?.arrayValue?.values || [])
+        .map((v) => v.stringValue)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        .slice(0, FREE_DAILY_AI_LIMIT);
+      for (const matchId of firestoreUnlocked) {
+        recordQuotaUsage(`uid:${uid}`, matchId);
+      }
+    }
     return {
       subjectKey: `uid:${uid}`,
       uid,
@@ -4306,8 +4329,34 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'manifest.webmanifest' ||
+            base.startsWith('workbox-')
+          ) {
+            res.setHeader(
+              'Cache-Control',
+              'no-store, no-cache, must-revalidate, proxy-revalidate',
+            );
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

@@ -428,6 +428,17 @@ export default function App() {
         });
       }
 
+      const prevOwner = offlineCache.getOwnerUid();
+      if (prevOwner && prevOwner !== currentUser.uid) {
+        offlineCache.clearUserSessionData();
+        setPicks([]);
+        setAlertSubs({});
+        setFollowedMatchIds([]);
+        setUnlockedMatchIds([]);
+        setQuotaExceeded(false);
+      }
+      offlineCache.setOwnerUid(currentUser.uid);
+
       setProfileReady(true);
       return true;
     } catch (err) {
@@ -435,6 +446,7 @@ export default function App() {
         try {
           const cachedSnap = await getDocFromCache(userRef);
           if (cachedSnap.exists()) {
+            offlineCache.setOwnerUid(currentUser.uid);
             setProfileReady(true);
             return true;
           }
@@ -515,6 +527,48 @@ export default function App() {
     };
   }, [authReady, user, profileReady, syncUserProfile]);
 
+  const cloudQuotaDateRef = useRef<string>('');
+  const cloudQuotaIdsRef = useRef<string[]>([]);
+
+  const persistDailyQuotaToCloud = useCallback(
+    async (matchIds: string[], parisDateIso: string) => {
+      if (!user || !user.emailVerified || !profileReady || !isOnline) return;
+      const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(parisDateIso)
+        ? parisDateIso
+        : getTodayParisIso();
+      if (cloudQuotaDateRef.current && cloudQuotaDateRef.current > cleanDate) {
+        return;
+      }
+      const existingSameDay =
+        cloudQuotaDateRef.current === cleanDate ? cloudQuotaIdsRef.current : [];
+      const mergedIds = Array.from(
+        new Set([
+          ...existingSameDay,
+          ...matchIds.filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 64),
+        ]),
+      ).slice(0, FREE_DAILY_AI_LIMIT);
+      if (
+        cloudQuotaDateRef.current === cleanDate &&
+        mergedIds.length === existingSameDay.length &&
+        mergedIds.every((id, i) => id === existingSameDay[i])
+      ) {
+        return;
+      }
+      cloudQuotaDateRef.current = cleanDate;
+      cloudQuotaIdsRef.current = mergedIds;
+      try {
+        await updateDoc(doc(db, 'users', user.uid), {
+          dailyQuotaDate: cleanDate,
+          dailyUnlockedMatchIds: mergedIds,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-fatal cross-device quota write
+      }
+    },
+    [user, profileReady, isOnline, getTodayParisIso],
+  );
+
   // Firestore real-time listeners (strictly gated on authReady && user && emailVerified && profileReady)
   useEffect(() => {
     if (!authReady || !user || !user.emailVerified || !profileReady) return;
@@ -534,6 +588,8 @@ export default function App() {
               // ignore
             }
           }
+          const nextTier: 'free' | 'premium' =
+            d.subscriptionTier === 'premium' ? 'premium' : 'free';
           const syncedPrefs: LocalUserPreferences = {
             riskProfile: d.riskProfile || DEFAULT_PREFS.riskProfile,
             favoriteSports: Array.isArray(d.favoriteSports)
@@ -546,10 +602,51 @@ export default function App() {
             pushAlertsEnabled:
               typeof d.pushAlertsEnabled === 'boolean' ? d.pushAlertsEnabled : true,
             // Strict server-side entitlement: never inherit unverified local tier
-            subscriptionTier: d.subscriptionTier === 'premium' ? 'premium' : 'free',
+            subscriptionTier: nextTier,
           };
           setPrefs(syncedPrefs);
           offlineCache.savePrefs(syncedPrefs);
+
+          if (Array.isArray(d.followedMatchIds)) {
+            const cleanFollowed = d.followedMatchIds
+              .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 64)
+              .slice(0, 30);
+            setFollowedMatchIds(cleanFollowed);
+            offlineCache.saveFollowedMatchIds(cleanFollowed);
+          }
+
+          const todayIsoNow = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Europe/Paris',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(new Date());
+          if (typeof d.dailyQuotaDate === 'string') {
+            cloudQuotaDateRef.current = d.dailyQuotaDate;
+          }
+          if (d.dailyQuotaDate === todayIsoNow && Array.isArray(d.dailyUnlockedMatchIds)) {
+            const cloudIds = d.dailyUnlockedMatchIds
+              .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 64)
+              .slice(0, FREE_DAILY_AI_LIMIT);
+            cloudQuotaIdsRef.current = cloudIds;
+            const mergedIds = offlineCache.syncDailyUnlockedMatchIds(cloudIds, todayIsoNow);
+            const effectiveIds = mergedIds.slice(0, FREE_DAILY_AI_LIMIT);
+            setUnlockedMatchIds(effectiveIds);
+            setSaasQuota({
+              plan: nextTier,
+              dailyLimit: nextTier === 'premium' ? null : FREE_DAILY_AI_LIMIT,
+              usedToday: effectiveIds.length,
+              remainingToday:
+                nextTier === 'premium'
+                  ? null
+                  : Math.max(0, FREE_DAILY_AI_LIMIT - effectiveIds.length),
+              resetDateParis: todayIsoNow,
+              unlockedMatchIds: effectiveIds,
+            });
+            setQuotaExceeded(nextTier !== 'premium' && effectiveIds.length >= FREE_DAILY_AI_LIMIT);
+          } else if (nextTier === 'premium') {
+            setQuotaExceeded(false);
+          }
         }
       },
       (err) => {
@@ -570,23 +667,30 @@ export default function App() {
     const unsubPicks = onSnapshot(
       picksQuery,
       (snapshot) => {
-        const loaded: SavedPickItem[] = snapshot.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: d.id,
-            matchId: d.matchId,
-            matchTitle: d.matchTitle,
-            sport: d.sport,
-            market: d.market,
-            odds: d.odds,
-            stake: d.stake,
-            confidence: d.confidence,
-            status: d.status,
-            createdAtIso: d.createdAt?.toDate
-              ? d.createdAt.toDate().toISOString()
-              : new Date().toISOString(),
-          };
-        });
+        const loaded = snapshot.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            const createdAtMs = d.createdAt?.toMillis ? d.createdAt.toMillis() : Date.now();
+            return {
+              createdAtMs,
+              item: {
+                id: d.id,
+                matchId: d.matchId,
+                matchTitle: d.matchTitle,
+                sport: d.sport,
+                market: d.market,
+                odds: d.odds,
+                stake: d.stake,
+                confidence: d.confidence,
+                status: d.status,
+                createdAtIso: d.createdAt?.toDate
+                  ? d.createdAt.toDate().toISOString()
+                  : new Date().toISOString(),
+              } as SavedPickItem,
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs)
+          .map((entry) => entry.item);
         setPicks(loaded);
         offlineCache.savePicks(loaded);
       },
@@ -888,11 +992,14 @@ export default function App() {
         } else if (q.dailyLimit != null && mergedUsed >= q.dailyLimit) {
           setQuotaExceeded(true);
         }
+        if (syncedIds.length > 0) {
+          void persistDailyQuotaToCloud(syncedIds, resetDate);
+        }
       }
     } catch {
       // Non-fatal quota refresh
     }
-  }, [isOnline, user, prefs.subscriptionTier, getTodayParisIso]);
+  }, [isOnline, user, prefs.subscriptionTier, getTodayParisIso, persistDailyQuotaToCloud]);
 
   useEffect(() => {
     void refreshSaasQuota();
@@ -952,6 +1059,7 @@ export default function App() {
       if (nextIds.length >= FREE_DAILY_AI_LIMIT) {
         setQuotaExceeded(true);
       }
+      void persistDailyQuotaToCloud(nextIds, today);
 
       setSelectedMatchId(matchId);
 
@@ -988,6 +1096,7 @@ export default function App() {
                     : null,
                 unlockedMatchIds: synced,
               });
+              void persistDailyQuotaToCloud(synced, data.quota.resetDateParis || today);
             }
             if (resp.status === 402 || data.code === 'SAAS_QUOTA_EXCEEDED') {
               setQuotaExceeded(true);
@@ -1007,6 +1116,7 @@ export default function App() {
       quotaExceeded,
       isOnline,
       user,
+      persistDailyQuotaToCloud,
     ],
   );
 
@@ -1029,6 +1139,15 @@ export default function App() {
   const handleSignOut = async () => {
     try {
       await signOut(auth);
+      cloudQuotaDateRef.current = '';
+      cloudQuotaIdsRef.current = [];
+      offlineCache.clearUserSessionData();
+      setPicks([]);
+      setAlertSubs({});
+      setFollowedMatchIds([]);
+      setUnlockedMatchIds([]);
+      setQuotaExceeded(false);
+      setProfileReady(false);
       setPrefs((prev) => {
         const next: LocalUserPreferences = { ...prev, subscriptionTier: 'free' };
         offlineCache.savePrefs(next);
@@ -1172,6 +1291,7 @@ export default function App() {
           FREE_DAILY_AI_LIMIT,
         );
         setUnlockedMatchIds(recorded.matchIds);
+        void persistDailyQuotaToCloud(recorded.matchIds, today);
         if (
           prefs.subscriptionTier !== 'premium' &&
           recorded.matchIds.length >= FREE_DAILY_AI_LIMIT
@@ -1196,7 +1316,7 @@ export default function App() {
         setIsEvaluating(false);
       }
     },
-    [isOnline, prefs, user],
+    [isOnline, prefs, user, getTodayParisIso, persistDailyQuotaToCloud],
   );
 
   const handleRunDeepAnalysis = useCallback(
@@ -1265,6 +1385,7 @@ export default function App() {
           FREE_DAILY_AI_LIMIT,
         );
         setUnlockedMatchIds(recorded.matchIds);
+        void persistDailyQuotaToCloud(recorded.matchIds, today);
         if (
           prefs.subscriptionTier !== 'premium' &&
           recorded.matchIds.length >= FREE_DAILY_AI_LIMIT
@@ -1282,7 +1403,7 @@ export default function App() {
         setIsAnalyzing(false);
       }
     },
-    [isOnline, prefs, user],
+    [isOnline, prefs, user, getTodayParisIso, persistDailyQuotaToCloud],
   );
 
   const handleSavePick = async (
@@ -1490,14 +1611,24 @@ export default function App() {
     }
   };
 
-  const handleToggleFollowMatch = useCallback((match: SportsMatch) => {
-    setFollowedMatchIds((prev) => {
+  const handleToggleFollowMatch = useCallback(
+    (match: SportsMatch) => {
+      const prev = followedMatchIdsRef.current;
       const exists = prev.includes(match.id);
-      const next = exists ? prev.filter((id) => id !== match.id) : [match.id, ...prev];
+      const next = (exists ? prev.filter((id) => id !== match.id) : [match.id, ...prev]).slice(0, 30);
+      setFollowedMatchIds(next);
       offlineCache.saveFollowedMatchIds(next);
-      return next;
-    });
-  }, []);
+      if (user && user.emailVerified && profileReady && isOnline) {
+        void updateDoc(doc(db, 'users', user.uid), {
+          followedMatchIds: next,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {
+          // Non-fatal cloud follow sync
+        });
+      }
+    },
+    [user, profileReady, isOnline],
+  );
 
   const handleUpdateAlertTrigger = async (
     match: SportsMatch,
@@ -2449,20 +2580,11 @@ export default function App() {
             matches={matches}
             isOnline={isOnline}
             manualOfflineMode={manualOfflineMode}
-            lastSync={lastSync}
-            needAppRefresh={needRefresh}
-            isUpdatingApp={isUpdating}
-            isRefreshingMatches={isRefreshingMatches}
-            language={language}
-            onChangeLanguage={handleChangeLanguage}
             onSignIn={handleSignIn}
             onSignOut={handleSignOut}
-            onUpdatePrefs={handleUpdatePrefs}
             onSettlePick={handleSettlePick}
             onDeletePick={handleDeletePick}
             onToggleManualOffline={setManualOfflineMode}
-            onForceAppUpdate={checkAndForceUpdate}
-            onRefreshMatches={() => fetchMatches(true)}
             onOpenPremium={() => setActiveTab('analyses')}
           />
         )}

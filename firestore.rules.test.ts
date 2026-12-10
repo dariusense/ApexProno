@@ -18,4 +18,5 @@ export const dirtyDozenSecurityMatrix = [
   { id: 13, name: 'SupportMessage Status Bypass on Create', path: '/supportMessages/msg1', expected: 'PERMISSION_DENIED', ruleGate: 'incoming().status == "nouveau" && incoming().userId == request.auth.uid' },
   { id: 14, name: 'SupportMessage Cross-User Read/Update', path: '/supportMessages/msg1', expected: 'PERMISSION_DENIED', ruleGate: 'isAdmin() || (isSignedIn() && existing().userId == request.auth.uid)' },
   { id: 15, name: 'SupportMessage Reply Spoofing', path: '/supportMessages/msg1', expected: 'PERMISSION_DENIED', ruleGate: 'isAdmin() && incoming().replySenderName == "ApexProno Support"' },
+  { id: 16, name: 'Daily Quota Reset Tampering', path: '/users/userA', expected: 'PERMISSION_DENIED', ruleGate: 'incoming().dailyUnlockedMatchIds.hasAll(existing().dailyUnlockedMatchIds) && incoming().dailyQuotaDate >= existing().dailyQuotaDate' },
 ];

@@ -57,6 +57,20 @@
           "type": "string",
           "format": "date-time",
           "description": "Server update timestamp."
+        },
+        "dailyQuotaDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Paris date YYYY-MM-DD for synced daily free quota."
+        },
+        "dailyUnlockedMatchIds": {
+          "type": "array",
+          "description": "Up to 3 daily unlocked match IDs synced across devices."
+        },
+        "followedMatchIds": {
+          "type": "array",
+          "description": "Up to 30 followed match IDs synced across devices."
         }
       },
       "required": [

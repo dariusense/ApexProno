@@ -8,6 +8,7 @@
 5. **Temporal Integrity**: `createdAt` and `updatedAt` must equal `request.time` on creation, `createdAt` is immutable on update, and `updatedAt` must equal `request.time` on update.
 6. **Immutable Audit Logs**: `/activityLogs/{logId}` documents can only be created by signed-in verified users with `userId == request.auth.uid` and `createdAt == request.time`, and can only be read by `isAdmin()`. Updates and deletes are always denied.
 7. **Support Messages Isolation & Status Gate**: `/supportMessages/{messageId}` documents can only be created by verified signed-in users with `userId == request.auth.uid`, `status == 'nouveau'`, and `createdAt == request.time`. Only `isAdmin()` or the owner (`existing().userId == request.auth.uid`) can read/list (`where('userId', '==', uid)`). Only `isAdmin()` can update `status` (`'nouveau'` / `'traite'`) and `adminReply` / `replySenderName == 'ApexProno Support'` / `repliedAt == request.time`; all original fields are immutable and deletes are denied.
+8. **Monotonic Cross-Device Free Quota**: On `/users/{userId}`, `dailyQuotaDate` cannot be backdated (`incoming().dailyQuotaDate > existing().dailyQuotaDate` when changed) and `dailyUnlockedMatchIds` (max 3) cannot shrink or drop previously unlocked match IDs on the same Paris date.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Identity Spoofing (Profile Create)**: User A creates `/users/userB` with `uid: "userA"` -> Rejected (`userId != request.auth.uid`).
@@ -22,3 +23,4 @@
 10. **Client Timestamp Spoofing**: Create `MatchAlertSubscription`, `ActivityLog`, or `SupportMessage` with `createdAt` set to a past timestamp -> Rejected (`incoming().createdAt == request.time`).
 11. **Privilege Escalation (Self-Premium)**: Non-admin user attempts to update their own `subscriptionTier` to `'premium'` -> Rejected (`incoming().subscriptionTier == existing().subscriptionTier`).
 12. **ActivityLog & SupportMessage Spoofing**: Non-admin User A creates `/supportMessages/{id}` with `userId: "userB"`, `status: "traite"`, or injected `adminReply`, or tries to read/update someone else's support message -> Rejected (`isValidSupportMessageCreate`, `isAdmin()`).
+13. **Daily Quota Reset Tampering**: User clears `dailyUnlockedMatchIds` to `[]` on the same `dailyQuotaDate` or backdates `dailyQuotaDate` -> Rejected (monotonic daily quota guard).
