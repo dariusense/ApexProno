@@ -4,6 +4,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   FREE_DAILY_AI_LIMIT,
@@ -17,6 +18,8 @@ import {
   type MatchComparisonStat,
   type MatchDetailsPayload,
   type MatchKeyEvent,
+  type RealtimeAlertEvent,
+  type RealtimeMatchPatch,
   type RecentTeamMatch,
   type RiskProfile,
   type SaaSPlanTier,
@@ -122,7 +125,44 @@ function loadFirebaseServerTarget(): { projectId: string; firestoreDatabaseId: s
 }
 
 const FB_TARGET = loadFirebaseServerTarget();
+const QUOTA_STORE_PATH = '/tmp/apexprono_daily_quota_v1.json';
 const dailyAnalysisUsage = new Map<string, { parisDate: string; matchIds: Set<string> }>();
+
+function loadPersistedQuotaStore() {
+  try {
+    if (!fs.existsSync(QUOTA_STORE_PATH)) return;
+    const raw = fs.readFileSync(QUOTA_STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, { parisDate?: string; matchIds?: string[] }>;
+    const todayIso = getParisDateInfo(0).isoDate;
+    for (const [k, v] of Object.entries(parsed || {})) {
+      if (v && v.parisDate === todayIso && Array.isArray(v.matchIds)) {
+        dailyAnalysisUsage.set(k, {
+          parisDate: todayIso,
+          matchIds: new Set(v.matchIds.filter((id) => typeof id === 'string' && id.length > 0)),
+        });
+      }
+    }
+  } catch {
+    // ignore corrupt quota store
+  }
+}
+
+function persistQuotaStore() {
+  try {
+    const todayIso = getParisDateInfo(0).isoDate;
+    const out: Record<string, { parisDate: string; matchIds: string[] }> = {};
+    for (const [k, v] of dailyAnalysisUsage.entries()) {
+      if (v.parisDate === todayIso) {
+        out[k] = { parisDate: v.parisDate, matchIds: Array.from(v.matchIds) };
+      }
+    }
+    fs.writeFileSync(QUOTA_STORE_PATH, JSON.stringify(out), 'utf8');
+  } catch {
+    // non-fatal
+  }
+}
+
+loadPersistedQuotaStore();
 
 function decodeJwtUid(token: string): string | null {
   const parts = token.split('.');
@@ -192,7 +232,8 @@ function getQuotaSnapshot(subjectKey: string, plan: SaaSPlanTier): {
     record = { parisDate, matchIds: new Set<string>() };
     dailyAnalysisUsage.set(subjectKey, record);
   }
-  const usedToday = record.matchIds.size;
+  const unlockedMatchIds = Array.from(record.matchIds);
+  const usedToday = unlockedMatchIds.length;
   const quota: SaasQuotaStatus =
     plan === 'premium'
       ? {
@@ -201,6 +242,7 @@ function getQuotaSnapshot(subjectKey: string, plan: SaaSPlanTier): {
           usedToday,
           remainingToday: null,
           resetDateParis: parisDate,
+          unlockedMatchIds,
         }
       : {
           plan: 'free',
@@ -208,8 +250,22 @@ function getQuotaSnapshot(subjectKey: string, plan: SaaSPlanTier): {
           usedToday,
           remainingToday: Math.max(0, FREE_DAILY_AI_LIMIT - usedToday),
           resetDateParis: parisDate,
+          unlockedMatchIds,
         };
   return { record, quota };
+}
+
+function recordQuotaUsage(subjectKey: string, matchId: string) {
+  const parisDate = getParisDateInfo(0).isoDate;
+  let record = dailyAnalysisUsage.get(subjectKey);
+  if (!record || record.parisDate !== parisDate) {
+    record = { parisDate, matchIds: new Set<string>() };
+    dailyAnalysisUsage.set(subjectKey, record);
+  }
+  if (!record.matchIds.has(matchId)) {
+    record.matchIds.add(matchId);
+    persistQuotaStore();
+  }
 }
 
 function getParisDateInfo(offsetDays = 0): {
@@ -3120,6 +3176,478 @@ async function fetchAndCacheMatchDetails(params: {
   return payload;
 }
 
+const wsAlertClients = new Set<WebSocket>();
+const sseAlertClients = new Set<express.Response>();
+const emittedRealtimeAlertIds = new Set<string>();
+const liveAlertSnapshot = new Map<string, SportsMatch>();
+let liveAlertWatcherSeeded = false;
+let liveAlertTickInFlight = false;
+
+function rememberAlertId(eventId: string): boolean {
+  if (emittedRealtimeAlertIds.has(eventId)) return false;
+  emittedRealtimeAlertIds.add(eventId);
+  if (emittedRealtimeAlertIds.size > 600) {
+    const first = emittedRealtimeAlertIds.values().next().value;
+    if (first) emittedRealtimeAlertIds.delete(first);
+  }
+  return true;
+}
+
+function broadcastRealtimePayload(payload: {
+  type: 'alert:live' | 'match:patch';
+  event?: RealtimeAlertEvent;
+  patch?: RealtimeMatchPatch;
+}) {
+  const serialized = JSON.stringify(payload);
+
+  for (const client of wsAlertClients) {
+    if (client.readyState === WebSocket.OPEN) {
+      try {
+        client.send(serialized);
+      } catch {
+        wsAlertClients.delete(client);
+      }
+    } else if (client.readyState === WebSocket.CLOSED || client.readyState === WebSocket.CLOSING) {
+      wsAlertClients.delete(client);
+    }
+  }
+
+  const sseEventName = payload.type === 'alert:live' ? 'alert' : 'patch';
+  const sseFrame = `event: ${sseEventName}\ndata: ${serialized}\n\n`;
+  for (const res of sseAlertClients) {
+    try {
+      res.write(sseFrame);
+    } catch {
+      sseAlertClients.delete(res);
+    }
+  }
+}
+
+async function fetchFastLiveFootballSnapshot(): Promise<SportsMatch[]> {
+  const yesterday = getParisDateInfo(-1);
+  const today = getParisDateInfo(0);
+  const tomorrow = getParisDateInfo(1);
+
+  const liveEspnEndpoints: EspnFeedConfig[] = [
+    {
+      url: `https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.champions/scoreboard?dates=${today.espnDate}`,
+      espnPath: 'soccer/uefa.champions',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Ligue des Champions',
+      country: 'Europe',
+    },
+    {
+      url: `https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.europa/scoreboard?dates=${today.espnDate}`,
+      espnPath: 'soccer/uefa.europa',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Ligue Europa',
+      country: 'Europe',
+    },
+    {
+      url: `https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.europa.conf/scoreboard?dates=${today.espnDate}`,
+      espnPath: 'soccer/uefa.europa.conf',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Ligue Conférence',
+      country: 'Europe',
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard',
+      espnPath: 'soccer/eng.1',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Premier League',
+      country: 'Angleterre',
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/scoreboard',
+      espnPath: 'soccer/fra.1',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Ligue 1 McDonald’s',
+      country: 'France',
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/esp.1/scoreboard',
+      espnPath: 'soccer/esp.1',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'LaLiga',
+      country: 'Espagne',
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/ita.1/scoreboard',
+      espnPath: 'soccer/ita.1',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Serie A',
+      country: 'Italie',
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/ger.1/scoreboard',
+      espnPath: 'soccer/ger.1',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Bundesliga',
+      country: 'Allemagne',
+    },
+  ];
+
+  const [espnRes, live365, liveLs] = await Promise.all([
+    Promise.allSettled(
+      liveEspnEndpoints.map(async (cfg) => {
+        const resp = await fetch(cfg.url, { signal: AbortSignal.timeout(3500) });
+        if (!resp.ok) return { cfg, events: [] as Record<string, unknown>[] };
+        const json = (await resp.json()) as { events?: Record<string, unknown>[] };
+        return { cfg, events: Array.isArray(json.events) ? json.events : [] };
+      }),
+    ),
+    fetch365ScoresLiveFeed(today.isoDate, tomorrow.isoDate),
+    fetchLiveScoreLiveFeed(today.isoDate, tomorrow.isoDate),
+  ]);
+
+  const byId = new Map<string, SportsMatch>();
+  const pairKeyToId = new Map<string, string>();
+
+  // Pre-seed canonical IDs from cachedLiveFeed so alert matchIds always match client cards
+  if (cachedLiveFeed?.matches?.length) {
+    for (const cm of cachedLiveFeed.matches) {
+      pairKeyToId.set(buildMatchDedupKey(cm), cm.id);
+    }
+  }
+
+  const pushOrMerge = (m: SportsMatch) => {
+    if (m.sport !== 'football' || isLowAnalyzabilityFixture(m.homeTeam, m.awayTeam, m.league)) {
+      return;
+    }
+    const pairKey = buildMatchDedupKey(m);
+    const canonicalId = pairKeyToId.get(pairKey) || m.id;
+    const normalized: SportsMatch = canonicalId === m.id ? m : { ...m, id: canonicalId };
+
+    const existing = byId.get(canonicalId);
+    if (!existing) {
+      byId.set(canonicalId, normalized);
+      pairKeyToId.set(pairKey, canonicalId);
+      return;
+    }
+    // Prefer live state or higher/fresher score
+    if (
+      (existing.status !== 'live' && normalized.status === 'live') ||
+      normalized.homeScore > existing.homeScore ||
+      normalized.awayScore > existing.awayScore ||
+      (normalized.status === 'finished' && existing.status === 'live')
+    ) {
+      byId.set(canonicalId, {
+        ...existing,
+        status: normalized.status,
+        homeScore: Math.max(existing.homeScore, normalized.homeScore),
+        awayScore: Math.max(existing.awayScore, normalized.awayScore),
+        minuteOrTime: normalized.minuteOrTime || existing.minuteOrTime,
+      });
+    }
+  };
+
+  for (const r of espnRes) {
+    if (r.status !== 'fulfilled') continue;
+    const { cfg, events } = r.value;
+    for (const ev of events) {
+      const comps = Array.isArray(ev.competitions)
+        ? (ev.competitions as Record<string, unknown>[])
+        : [];
+      if (comps[0]) {
+        const mapped = mapEspnCompetitionToMatch(
+          comps[0],
+          ev,
+          cfg,
+          yesterday.isoDate,
+          today.isoDate,
+          tomorrow.isoDate,
+        );
+        if (mapped) pushOrMerge(mapped);
+      }
+    }
+  }
+
+  for (const m of live365) pushOrMerge(m);
+  for (const m of liveLs) pushOrMerge(m);
+
+  return Array.from(byId.values());
+}
+
+async function runLiveAlertsTick() {
+  if (liveAlertTickInFlight) return;
+  liveAlertTickInFlight = true;
+
+  try {
+    const freshMatches = await fetchFastLiveFootballSnapshot();
+    if (freshMatches.length === 0) return;
+
+    const freshMap = new Map<string, SportsMatch>();
+    for (const m of freshMatches) {
+      freshMap.set(m.id, m);
+    }
+
+    if (!liveAlertWatcherSeeded) {
+      if (cachedLiveFeed?.matches) {
+        for (const cm of cachedLiveFeed.matches) {
+          liveAlertSnapshot.set(cm.id, cm);
+        }
+      }
+      for (const m of freshMatches) {
+        liveAlertSnapshot.set(m.id, m);
+      }
+      liveAlertWatcherSeeded = true;
+      return;
+    }
+
+    // Keep cachedLiveFeed patched in-place so /api/matches stays instantaneously consistent
+    const cachedById = new Map<string, SportsMatch>();
+    if (cachedLiveFeed?.matches) {
+      for (const cm of cachedLiveFeed.matches) {
+        cachedById.set(cm.id, cm);
+      }
+    }
+
+    for (const m of freshMatches) {
+      const prev = liveAlertSnapshot.get(m.id);
+      const patch: RealtimeMatchPatch = {
+        id: m.id,
+        status: m.status,
+        homeScore: m.homeScore,
+        awayScore: m.awayScore,
+        minuteOrTime: m.minuteOrTime,
+      };
+
+      const cachedItem = cachedById.get(m.id);
+      if (cachedItem) {
+        cachedItem.status = m.status;
+        cachedItem.homeScore = m.homeScore;
+        cachedItem.awayScore = m.awayScore;
+        cachedItem.minuteOrTime = m.minuteOrTime;
+      }
+
+      if (!prev) {
+        liveAlertSnapshot.set(m.id, m);
+        // Newly appearing live match -> broadcast kickoff if live
+        if (m.status === 'live') {
+          const eventId = `evt_${m.id}_kickoff`;
+          if (rememberAlertId(eventId)) {
+            const event: RealtimeAlertEvent = {
+              id: eventId,
+              matchId: m.id,
+              league: m.league,
+              homeTeam: m.homeTeam,
+              awayTeam: m.awayTeam,
+              homeShort: m.homeShort,
+              awayShort: m.awayShort,
+              homeScore: m.homeScore,
+              awayScore: m.awayScore,
+              minuteOrTime: m.minuteOrTime,
+              status: m.status,
+              category: 'ai_signal',
+              triggerType: 'kickoff',
+              title: `▶ En direct · ${m.homeTeam} vs ${m.awayTeam}`,
+              body: `${m.league} · ${m.minuteOrTime} (${m.homeScore}-${m.awayScore}).`,
+              isMajor: isMajorFootballLeague(m.league),
+              createdAt: new Date().toISOString(),
+              matchPatch: patch,
+            };
+            broadcastRealtimePayload({ type: 'alert:live', event });
+          }
+        }
+        continue;
+      }
+
+      const goalScored = m.homeScore > prev.homeScore || m.awayScore > prev.awayScore;
+      const kickedOff = prev.status === 'upcoming' && m.status === 'live';
+      const finished = prev.status === 'live' && m.status === 'finished';
+      const patchChanged =
+        goalScored ||
+        kickedOff ||
+        finished ||
+        m.homeScore !== prev.homeScore ||
+        m.awayScore !== prev.awayScore ||
+        m.status !== prev.status ||
+        m.minuteOrTime !== prev.minuteOrTime;
+
+      liveAlertSnapshot.set(m.id, m);
+
+      if (goalScored) {
+        const homeScored = m.homeScore > prev.homeScore;
+        const scoringTeam = homeScored ? m.homeTeam : m.awayTeam;
+        const eventId = `evt_${m.id}_goal_${m.homeScore}_${m.awayScore}`;
+        if (rememberAlertId(eventId)) {
+          const event: RealtimeAlertEvent = {
+            id: eventId,
+            matchId: m.id,
+            league: m.league,
+            homeTeam: m.homeTeam,
+            awayTeam: m.awayTeam,
+            homeShort: m.homeShort,
+            awayShort: m.awayShort,
+            homeScore: m.homeScore,
+            awayScore: m.awayScore,
+            minuteOrTime: m.minuteOrTime,
+            status: m.status,
+            category: 'goal',
+            triggerType: 'goal',
+            title: `⚽ BUT ! ${m.homeShort} ${m.homeScore} – ${m.awayScore} ${m.awayShort}`,
+            body: `${scoringTeam} marque (${m.minuteOrTime}) · ${m.league}`,
+            isMajor: isMajorFootballLeague(m.league),
+            createdAt: new Date().toISOString(),
+            matchPatch: patch,
+          };
+          broadcastRealtimePayload({ type: 'alert:live', event });
+          continue;
+        }
+      } else if (kickedOff) {
+        const eventId = `evt_${m.id}_kickoff`;
+        if (rememberAlertId(eventId)) {
+          const event: RealtimeAlertEvent = {
+            id: eventId,
+            matchId: m.id,
+            league: m.league,
+            homeTeam: m.homeTeam,
+            awayTeam: m.awayTeam,
+            homeShort: m.homeShort,
+            awayShort: m.awayShort,
+            homeScore: m.homeScore,
+            awayScore: m.awayScore,
+            minuteOrTime: m.minuteOrTime,
+            status: m.status,
+            category: 'ai_signal',
+            triggerType: 'kickoff',
+            title: `▶ Coup d'envoi · ${m.homeTeam} vs ${m.awayTeam}`,
+            body: `${m.league} démarre en direct (${m.minuteOrTime}).`,
+            isMajor: isMajorFootballLeague(m.league),
+            createdAt: new Date().toISOString(),
+            matchPatch: patch,
+          };
+          broadcastRealtimePayload({ type: 'alert:live', event });
+          continue;
+        }
+      } else if (finished) {
+        const eventId = `evt_${m.id}_final_${m.homeScore}_${m.awayScore}`;
+        if (rememberAlertId(eventId)) {
+          const event: RealtimeAlertEvent = {
+            id: eventId,
+            matchId: m.id,
+            league: m.league,
+            homeTeam: m.homeTeam,
+            awayTeam: m.awayTeam,
+            homeShort: m.homeShort,
+            awayShort: m.awayShort,
+            homeScore: m.homeScore,
+            awayScore: m.awayScore,
+            minuteOrTime: m.minuteOrTime,
+            status: m.status,
+            category: 'momentum',
+            triggerType: 'final_whistle',
+            title: `🏁 Score final · ${m.homeShort} ${m.homeScore} – ${m.awayScore} ${m.awayShort}`,
+            body: `${m.league} · Match terminé.`,
+            isMajor: isMajorFootballLeague(m.league),
+            createdAt: new Date().toISOString(),
+            matchPatch: patch,
+          };
+          broadcastRealtimePayload({ type: 'alert:live', event });
+          continue;
+        }
+      }
+
+      if (patchChanged && (wsAlertClients.size > 0 || sseAlertClients.size > 0)) {
+        broadcastRealtimePayload({ type: 'match:patch', patch });
+      }
+    }
+
+    // Check if a previously live 365Scores/LiveScore match disappeared (finished)
+    for (const [prevId, prev] of liveAlertSnapshot.entries()) {
+      if (
+        prev.status === 'live' &&
+        (prevId.startsWith('live365_') || prevId.startsWith('livels_')) &&
+        !freshMap.has(prevId)
+      ) {
+        const updatedFinished: SportsMatch = {
+          ...prev,
+          status: 'finished',
+          minuteOrTime: 'Terminé',
+        };
+        liveAlertSnapshot.set(prevId, updatedFinished);
+        const cachedItem = cachedById.get(prevId);
+        if (cachedItem) {
+          cachedItem.status = 'finished';
+          cachedItem.minuteOrTime = 'Terminé';
+        }
+        const eventId = `evt_${prevId}_final_${prev.homeScore}_${prev.awayScore}`;
+        if (rememberAlertId(eventId)) {
+          const patch: RealtimeMatchPatch = {
+            id: prevId,
+            status: 'finished',
+            homeScore: prev.homeScore,
+            awayScore: prev.awayScore,
+            minuteOrTime: 'Terminé',
+          };
+          const event: RealtimeAlertEvent = {
+            id: eventId,
+            matchId: prevId,
+            league: prev.league,
+            homeTeam: prev.homeTeam,
+            awayTeam: prev.awayTeam,
+            homeShort: prev.homeShort,
+            awayShort: prev.awayShort,
+            homeScore: prev.homeScore,
+            awayScore: prev.awayScore,
+            minuteOrTime: 'Terminé',
+            status: 'finished',
+            category: 'momentum',
+            triggerType: 'final_whistle',
+            title: `🏁 Score final · ${prev.homeShort} ${prev.homeScore} – ${prev.awayScore} ${prev.awayShort}`,
+            body: `${prev.league} · Match terminé.`,
+            isMajor: isMajorFootballLeague(prev.league),
+            createdAt: new Date().toISOString(),
+            matchPatch: patch,
+          };
+          broadcastRealtimePayload({ type: 'alert:live', event });
+        }
+      }
+    }
+  } catch {
+    // Non-fatal fast watcher tick failure
+  } finally {
+    liveAlertTickInFlight = false;
+  }
+}
+
+app.get('/api/alerts/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') {
+    res.flushHeaders();
+  }
+
+  sseAlertClients.add(res);
+  res.write(
+    `event: connected\ndata: ${JSON.stringify({ type: 'connected', serverTime: new Date().toISOString() })}\n\n`,
+  );
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(`: heartbeat ${Date.now()}\n\n`);
+    } catch {
+      clearInterval(heartbeat);
+      sseAlertClients.delete(res);
+    }
+  }, 20000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    sseAlertClients.delete(res);
+  });
+});
+
 app.get('/api/matches', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
@@ -3192,6 +3720,23 @@ app.post('/api/decisions/evaluate', async (req, res) => {
 
     if (!match || !match.id || !match.homeTeam || !match.awayTeam) {
       return res.status(400).json({ error: 'Données du match manquantes ou invalides.' });
+    }
+
+    // Strict server-side verification of daily SaaS quota for the Calibrated Decision Engine
+    const entitlement = await resolveVerifiedUserSaaSStatus(req);
+    const verifiedPremium = entitlement.plan === 'premium';
+    const { record, quota } = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan);
+    const alreadyEvaluatedToday = record.matchIds.has(match.id);
+    if (!verifiedPremium && !alreadyEvaluatedToday && record.matchIds.size >= FREE_DAILY_AI_LIMIT) {
+      return res.status(402).json({
+        error: `Quota quotidien Starter atteint (${FREE_DAILY_AI_LIMIT}/${FREE_DAILY_AI_LIMIT} analyses IA gratuites aujourd’hui). Passez à Pro Élite pour un accès illimité.`,
+        code: 'SAAS_QUOTA_EXCEEDED',
+        quota,
+      });
+    }
+
+    if (!verifiedPremium && !alreadyEvaluatedToday) {
+      recordQuotaUsage(entitlement.subjectKey, match.id);
     }
 
     const riskProfile: RiskProfile = userProfile?.riskProfile || 'equilibre';
@@ -3343,7 +3888,10 @@ app.post('/api/decisions/evaluate', async (req, res) => {
       evaluatedAt: new Date().toISOString(),
     };
 
-    return res.json({ evaluation });
+    recordQuotaUsage(entitlement.subjectKey, match.id);
+    const updatedQuota = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan).quota;
+
+    return res.json({ evaluation, quota: updatedQuota });
   } catch (err) {
     const { status, message } = extractGeminiError(err);
     return res.status(status).json({ error: message });
@@ -3484,6 +4032,32 @@ app.get('/api/saas/quota', async (req, res) => {
   return res.json({ quota });
 });
 
+app.post('/api/saas/consume', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const { matchId } = (req.body || {}) as { matchId?: string };
+  const cleanId = typeof matchId === 'string' ? matchId.trim().slice(0, 80) : '';
+  if (!cleanId) {
+    return res.status(400).json({ error: 'Identifiant du match requis.' });
+  }
+  const entitlement = await resolveVerifiedUserSaaSStatus(req);
+  const verifiedPremium = entitlement.plan === 'premium';
+  const { record, quota } = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan);
+  const alreadyUnlocked = record.matchIds.has(cleanId);
+  if (!verifiedPremium && !alreadyUnlocked && record.matchIds.size >= FREE_DAILY_AI_LIMIT) {
+    return res.status(402).json({
+      allowed: false,
+      code: 'SAAS_QUOTA_EXCEEDED',
+      error: `Quota quotidien Starter atteint (${FREE_DAILY_AI_LIMIT}/${FREE_DAILY_AI_LIMIT}). Passez à Pro Élite pour continuer.`,
+      quota,
+    });
+  }
+  if (!verifiedPremium && !alreadyUnlocked) {
+    recordQuotaUsage(entitlement.subjectKey, cleanId);
+  }
+  const updatedQuota = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan).quota;
+  return res.json({ allowed: true, quota: updatedQuota });
+});
+
 app.post('/api/predictions/analyze', async (req, res) => {
   try {
     const { match, userProfile } = req.body as {
@@ -3509,12 +4083,15 @@ app.post('/api/predictions/analyze', async (req, res) => {
       });
     }
 
+    if (!verifiedPremium && !alreadyAnalyzedToday) {
+      recordQuotaUsage(entitlement.subjectKey, match.id);
+    }
+
     const riskProfile: RiskProfile = userProfile?.riskProfile || 'equilibre';
     const bankroll = userProfile?.bankroll ?? 500;
     const cacheKey = `${match.id}:${riskProfile}:${verifiedPremium}:${match.status}`;
     const cached = cachedDeepAnalyses.get(cacheKey);
     if (cached && Date.now() - cached.fetchedAtMs < 5 * 60 * 1000) {
-      record.matchIds.add(match.id);
       const updated = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan).quota;
       return res.json({ analysis: cached.payload, quota: updated });
     }
@@ -3674,7 +4251,7 @@ Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement
           isPremium: verifiedPremium,
         });
 
-    record.matchIds.add(match.id);
+    recordQuotaUsage(entitlement.subjectKey, match.id);
     cachedDeepAnalyses.set(cacheKey, { payload: analysis, fetchedAtMs: Date.now() });
     const updatedQuota = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan).quota;
     return res.json({ analysis, quota: updatedQuota });
@@ -3687,6 +4264,35 @@ Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   const httpServer = http.createServer(app);
+
+  const alertWss = new WebSocketServer({ noServer: true });
+  alertWss.on('connection', (ws) => {
+    wsAlertClients.add(ws);
+    try {
+      ws.send(JSON.stringify({ type: 'connected', serverTime: new Date().toISOString() }));
+    } catch {
+      // ignore initial write error
+    }
+    ws.on('close', () => {
+      wsAlertClients.delete(ws);
+    });
+    ws.on('error', () => {
+      wsAlertClients.delete(ws);
+    });
+  });
+
+  const wsHeartbeatTimer = setInterval(() => {
+    for (const client of wsAlertClients) {
+      if (client.readyState === WebSocket.OPEN) {
+        try {
+          client.ping();
+        } catch {
+          wsAlertClients.delete(client);
+        }
+      }
+    }
+  }, 20000);
+  wsHeartbeatTimer.unref();
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -3706,8 +4312,22 @@ async function startServer() {
     });
   }
 
+  httpServer.on('upgrade', (req, socket, head) => {
+    const reqPath = (req.url || '').split('?')[0];
+    if (reqPath === '/ws/alerts') {
+      alertWss.handleUpgrade(req, socket, head, (ws) => {
+        alertWss.emit('connection', ws, req);
+      });
+    }
+  });
+
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`ApexProno server running on http://0.0.0.0:${PORT}`);
+    void runLiveAlertsTick();
+    const liveTimer = setInterval(() => {
+      void runLiveAlertsTick();
+    }, 4000);
+    liveTimer.unref();
   });
 }
 

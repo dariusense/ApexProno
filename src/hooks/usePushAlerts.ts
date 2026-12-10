@@ -85,6 +85,7 @@ export function usePushAlerts(enabled: boolean) {
   const [alerts, setAlerts] = useState<LiveAlertNotification[]>(() => offlineCache.getAlertsLog());
   const [latestToast, setLatestToast] = useState<LiveAlertNotification | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const seenDedupIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (typeof Notification !== 'undefined') {
@@ -124,15 +125,34 @@ export function usePushAlerts(enabled: boolean) {
   }, [permission]);
 
   const dispatchAlert = useCallback(
-    async (payload: Omit<LiveAlertNotification, 'id' | 'timestamp' | 'read'>) => {
+    async (
+      payload: Omit<LiveAlertNotification, 'id' | 'timestamp' | 'read'> & {
+        dedupId?: string;
+      },
+    ) => {
+      if (payload.dedupId) {
+        if (seenDedupIdsRef.current.has(payload.dedupId)) {
+          return null;
+        }
+        seenDedupIdsRef.current.add(payload.dedupId);
+        if (seenDedupIdsRef.current.size > 400) {
+          const oldest = seenDedupIdsRef.current.values().next().value;
+          if (oldest) seenDedupIdsRef.current.delete(oldest);
+        }
+      }
+
+      const { dedupId, ...rest } = payload;
       const entry: LiveAlertNotification = {
-        ...payload,
-        id: `alert_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        ...rest,
+        id: dedupId || `alert_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         timestamp: new Date().toISOString(),
         read: false,
       };
 
-      setAlerts((prev) => [entry, ...prev].slice(0, 30));
+      setAlerts((prev) => {
+        if (prev.some((item) => item.id === entry.id)) return prev;
+        return [entry, ...prev].slice(0, 30);
+      });
 
       if (enabled) {
         setLatestToast(entry);
@@ -150,7 +170,7 @@ export function usePushAlerts(enabled: boolean) {
           // ignore
         }
 
-        await trySystemNotification(payload.title, payload.body, payload.matchId);
+        await trySystemNotification(payload.title, payload.body, entry.id);
       }
 
       return entry;

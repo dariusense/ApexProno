@@ -15,4 +15,7 @@ export const dirtyDozenSecurityMatrix = [
   { id: 10, name: 'Client Timestamp Spoofing', path: '/users/userA/alerts/match1', expected: 'PERMISSION_DENIED', ruleGate: 'incoming().createdAt == request.time' },
   { id: 11, name: 'Self-Premium Escalation', path: '/users/userA', expected: 'PERMISSION_DENIED', ruleGate: 'incoming().subscriptionTier == existing().subscriptionTier' },
   { id: 12, name: 'ActivityLog Identity Spoofing', path: '/activityLogs/log1', expected: 'PERMISSION_DENIED', ruleGate: 'incoming().userId == request.auth.uid' },
+  { id: 13, name: 'SupportMessage Status Bypass on Create', path: '/supportMessages/msg1', expected: 'PERMISSION_DENIED', ruleGate: 'incoming().status == "nouveau" && incoming().userId == request.auth.uid' },
+  { id: 14, name: 'SupportMessage Cross-User Read/Update', path: '/supportMessages/msg1', expected: 'PERMISSION_DENIED', ruleGate: 'isAdmin() || (isSignedIn() && existing().userId == request.auth.uid)' },
+  { id: 15, name: 'SupportMessage Reply Spoofing', path: '/supportMessages/msg1', expected: 'PERMISSION_DENIED', ruleGate: 'isAdmin() && incoming().replySenderName == "ApexProno Support"' },
 ];

@@ -12,6 +12,7 @@ interface PremiumExpertViewProps {
   matches: SportsMatch[];
   prefs: LocalUserPreferences;
   saasQuota: SaasQuotaStatus;
+  quotaExceeded?: boolean;
   isAuthenticated: boolean;
   isOnline: boolean;
   onSignIn: () => void;
@@ -23,6 +24,7 @@ export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
   matches,
   prefs,
   saasQuota,
+  quotaExceeded = false,
   isAuthenticated,
   isOnline,
   onSignIn,
@@ -30,6 +32,10 @@ export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
   onSelectMatch,
 }) => {
   const isPremium = prefs.subscriptionTier === 'premium';
+  const isQuotaExhausted =
+    !isPremium &&
+    (quotaExceeded ||
+      (saasQuota?.dailyLimit != null && saasQuota.usedToday >= saasQuota.dailyLimit));
   const [kellyOdds, setKellyOdds] = useState(1.88);
   const [kellyProb, setKellyProb] = useState(61);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
@@ -297,11 +303,25 @@ export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
               ? '/src/assets/images/expert_analyst_marc_1796682502209.jpg'
               : '/src/assets/images/expert_analyst_claire_1796682502316.jpg';
 
+            const isLockedCard = !isPremium && isQuotaExhausted;
+            const handleLockedAction = () => {
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+              setPaymentMessage(
+                `Accès gratuits épuisés (${saasQuota?.usedToday ?? FREE_DAILY_AI_LIMIT}/${saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT}). Réglez l’abonnement Pro Élite (19,90 €/mois) pour ouvrir ces pronostics.`,
+              );
+            };
+
             return (
               <article
                 key={match.id}
-                onClick={() => onSelectMatch(match)}
-                className="bg-[#131a26] border border-white/10 hover:border-emerald-500/40 rounded-2xl p-5 flex flex-col justify-between gap-4 cursor-pointer transition-colors"
+                onClick={() => (isLockedCard ? handleLockedAction() : onSelectMatch(match))}
+                className={`bg-[#131a26] border rounded-2xl p-5 flex flex-col justify-between gap-4 cursor-pointer transition-colors ${
+                  isLockedCard
+                    ? 'border-amber-500/25 hover:border-amber-500/45'
+                    : 'border-white/10 hover:border-emerald-500/40'
+                }`}
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-3">
@@ -343,7 +363,14 @@ export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
                       <span>·</span>
                       <span>{match.minuteOrTime}</span>
                       <span>·</span>
-                      <span className="text-emerald-300 font-medium">{safety.safeMarketLabel}</span>
+                      {isPremium ? (
+                        <span className="text-emerald-300 font-medium">{safety.safeMarketLabel}</span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-amber-300 font-medium">
+                          <Lock className="w-3 h-3" />
+                          <span>Sélection Pro Élite verrouillée</span>
+                        </span>
+                      )}
                     </div>
                     <div className="font-display text-xl font-bold text-white mt-0.5">
                       {match.homeTeam} vs {match.awayTeam}
@@ -356,7 +383,9 @@ export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
                     <div className="p-3.5 rounded-xl bg-[#0b0f17] border border-amber-500/20 flex items-center gap-2.5 text-xs text-slate-300">
                       <Lock className="w-4 h-4 text-amber-400 shrink-0" />
                       <span>
-                        Verdict & stratégie Pro Élite verrouillés — accessible uniquement après paiement effectif.
+                        {isQuotaExhausted
+                          ? `Accès gratuits épuisés (${saasQuota?.usedToday ?? FREE_DAILY_AI_LIMIT}/${saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT}) — Sélection et verdict Pro Élite verrouillés.`
+                          : 'Verdict & stratégie Pro Élite verrouillés — accessible uniquement après paiement effectif.'}
                       </span>
                     </div>
                   )}
@@ -366,18 +395,34 @@ export const PremiumExpertView: React.FC<PremiumExpertViewProps> = ({
                   <span className="font-mono text-slate-300 tabular-nums">
                     {isPremium
                       ? `Mise conseillée : ${note.recommendedStakeUnits} unités`
-                      : 'Statut : Paiement requis'}
+                      : isQuotaExhausted
+                        ? 'Statut : Quota gratuit passé · Paiement requis'
+                        : 'Statut : Paiement requis'}
                   </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectMatch(match);
-                    }}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-white font-medium hover:bg-white/10 transition-colors"
-                  >
-                    Ouvrir le match
-                  </button>
+                  {isLockedCard ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleLockedAction();
+                      }}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-300 font-semibold inline-flex items-center gap-1.5 hover:bg-amber-500/25 transition-colors shrink-0"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Verrouillé · Pro Élite</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectMatch(match);
+                      }}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-white font-medium hover:bg-white/10 transition-colors shrink-0"
+                    >
+                      Ouvrir le match
+                    </button>
+                  )}
                 </div>
               </article>
             );

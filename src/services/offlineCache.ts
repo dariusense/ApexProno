@@ -45,7 +45,9 @@ const LEGACY_KEYS = [
   'apexprono_cached_sources_v3',
   'apexprono_cached_paris_date_v3',
   'apexprono_cached_evals_v1',
+  'apexprono_cached_evals_v2',
   'apexprono_cached_analyses_v1',
+  'apexprono_cached_analyses_v2',
   'apexprono_cached_rankings_v1',
   'apexprono_last_sync_v1',
   'apexprono_last_sync_v2',
@@ -73,8 +75,8 @@ const KEYS = {
   MATCHES: 'apexprono_cached_matches_v4',
   SOURCES: 'apexprono_cached_sources_v4',
   PARIS_DATE: 'apexprono_cached_paris_date_v4',
-  EVALUATIONS: 'apexprono_cached_evals_v2',
-  ANALYSES: 'apexprono_cached_analyses_v2',
+  EVALUATIONS: 'apexprono_cached_evals_v3',
+  ANALYSES: 'apexprono_cached_analyses_v3',
   MATCH_DETAILS: 'apexprono_cached_match_details_v1',
   RANKINGS: 'apexprono_cached_rankings_v2',
   PREFS: 'apexprono_user_prefs_v1',
@@ -82,6 +84,7 @@ const KEYS = {
   ALERTS: 'apexprono_alert_subs_v1',
   ALERTS_LOG: 'apexprono_alerts_feed_v2',
   FOLLOWED_MATCHES: 'apexprono_followed_matches_v1',
+  UNLOCKED_MATCHES: 'apexprono_daily_unlocked_v1',
   LAST_SYNC: 'apexprono_last_sync_v4',
   LANGUAGE: 'apexprono_lang_v1',
 };
@@ -243,5 +246,33 @@ export const offlineCache = {
     return Array.isArray(raw) ? raw : [];
   },
   saveFollowedMatchIds: (ids: string[]) => writeJson(KEYS.FOLLOWED_MATCHES, ids),
+
+  getDailyUnlockedMatchIds: (parisDate: string): string[] => {
+    const data = readJson<{ parisDate?: string; matchIds?: string[] }>(KEYS.UNLOCKED_MATCHES, {});
+    if (data.parisDate !== parisDate || !Array.isArray(data.matchIds)) return [];
+    return data.matchIds.filter((id) => typeof id === 'string' && id.length > 0);
+  },
+  recordDailyUnlockedMatchId: (
+    matchId: string,
+    parisDate: string,
+    maxLimit: number,
+  ): { allowed: boolean; matchIds: string[] } => {
+    const current = offlineCache.getDailyUnlockedMatchIds(parisDate);
+    if (current.includes(matchId)) {
+      return { allowed: true, matchIds: current };
+    }
+    if (current.length >= maxLimit) {
+      return { allowed: false, matchIds: current };
+    }
+    const next = [...current, matchId];
+    writeJson(KEYS.UNLOCKED_MATCHES, { parisDate, matchIds: next });
+    return { allowed: true, matchIds: next };
+  },
+  syncDailyUnlockedMatchIds: (serverIds: string[], parisDate: string): string[] => {
+    const current = offlineCache.getDailyUnlockedMatchIds(parisDate);
+    const merged = Array.from(new Set([...serverIds, ...current])).filter(Boolean);
+    writeJson(KEYS.UNLOCKED_MATCHES, { parisDate, matchIds: merged });
+    return merged;
+  },
 };
 

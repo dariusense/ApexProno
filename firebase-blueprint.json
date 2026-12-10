@@ -306,6 +306,67 @@
         "details",
         "createdAt"
       ]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Message d'assistance envoyé par un utilisateur connecté à l'administrateur.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "maxLength": 160,
+          "format": "email"
+        },
+        "userName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["nouveau", "traite"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "adminReply": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "replySenderName": {
+          "type": "string",
+          "enum": ["ApexProno Support"]
+        },
+        "repliedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "userEmail",
+        "userName",
+        "subject",
+        "message",
+        "status",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -338,6 +399,12 @@
         "$ref": "#/entities/ActivityLog"
       },
       "description": "Journal des mouvements utilisateurs réservé à l'administration."
+    },
+    "/supportMessages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/SupportMessage"
+      },
+      "description": "Messages de support envoyés par les utilisateurs connectés, lus et traités uniquement par l'administrateur."
     }
   }
 }

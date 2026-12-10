@@ -45,10 +45,13 @@ import {
   FREE_DAILY_AI_LIMIT,
   INITIAL_MATCHES,
   computeMatchSafetyProfile,
+  evaluatePickOutcome,
   type AppLanguage,
   type DeepAnalysisResult,
   type DecisionEvaluation,
   type MatchesFeedResponse,
+  type RealtimeAlertEvent,
+  type RealtimeMatchPatch,
   type SaasQuotaStatus,
   type SportsMatch,
 } from './shared/sportsData';
@@ -62,6 +65,7 @@ import {
 import { LANGUAGE_OPTIONS, UI_TRANSLATIONS } from './i18n/translations';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePushAlerts } from './hooks/usePushAlerts';
+import { useRealtimeAlerts } from './hooks/useRealtimeAlerts';
 import { usePWAUpdate } from './hooks/usePWAUpdate';
 import { MatchDetailSheet } from './components/MatchDetailSheet';
 import { PremiumExpertView } from './components/PremiumExpertView';
@@ -70,6 +74,8 @@ import { ProfileAndOfflineView } from './components/ProfileAndOfflineView';
 import { StartupSplash } from './components/StartupSplash';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { logUserActivity } from './services/activityLogger';
+import { APEX_LOGO_DATA_URL } from './assets/apexLogoInline';
+import { Lock } from 'lucide-react';
 
 type TabKey = 'pronostics' | 'analyses' | 'alertes' | 'profil' | 'admin';
 
@@ -129,6 +135,15 @@ async function parseJsonSafe<T>(resp: Response): Promise<T> {
   }
 }
 
+function buildMatchesFingerprint(list: SportsMatch[]): string {
+  return list
+    .map(
+      (m) =>
+        `${m.id}:${m.status}:${m.homeScore}-${m.awayScore}:${m.minuteOrTime}:${m.odds.home.toFixed(2)}:${m.odds.away.toFixed(2)}`,
+    )
+    .join('|');
+}
+
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>('pronostics');
@@ -159,16 +174,55 @@ export default function App() {
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
-  const [quotaExceeded, setQuotaExceeded] = useState(false);
-  const [saasQuota, setSaasQuota] = useState<SaasQuotaStatus>(() => ({
-    plan: offlineCache.getPrefs().subscriptionTier === 'premium' ? 'premium' : 'free',
-    dailyLimit:
-      offlineCache.getPrefs().subscriptionTier === 'premium' ? null : FREE_DAILY_AI_LIMIT,
-    usedToday: 0,
-    remainingToday:
-      offlineCache.getPrefs().subscriptionTier === 'premium' ? null : FREE_DAILY_AI_LIMIT,
-    resetDateParis: new Date().toISOString().slice(0, 10),
-  }));
+  const getTodayParisIso = useCallback(() => {
+    if (parisDate && /^\d{4}-\d{2}-\d{2}$/.test(parisDate)) return parisDate;
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Paris',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  }, [parisDate]);
+
+  const [unlockedMatchIds, setUnlockedMatchIds] = useState<string[]>(() => {
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Paris',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    return offlineCache.getDailyUnlockedMatchIds(today);
+  });
+  const [quotaExceeded, setQuotaExceeded] = useState(() => {
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Paris',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    return (
+      offlineCache.getPrefs().subscriptionTier !== 'premium' &&
+      offlineCache.getDailyUnlockedMatchIds(today).length >= FREE_DAILY_AI_LIMIT
+    );
+  });
+  const [saasQuota, setSaasQuota] = useState<SaasQuotaStatus>(() => {
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Paris',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    const localIds = offlineCache.getDailyUnlockedMatchIds(today);
+    const isPrem = offlineCache.getPrefs().subscriptionTier === 'premium';
+    return {
+      plan: isPrem ? 'premium' : 'free',
+      dailyLimit: isPrem ? null : FREE_DAILY_AI_LIMIT,
+      usedToday: localIds.length,
+      remainingToday: isPrem ? null : Math.max(0, FREE_DAILY_AI_LIMIT - localIds.length),
+      resetDateParis: today,
+      unlockedMatchIds: localIds,
+    };
+  });
   const [heroImgError, setHeroImgError] = useState(false);
 
   const [user, setUser] = useState<User | null>(null);
@@ -224,10 +278,103 @@ export default function App() {
   const prevMatchesMapRef = useRef<Record<string, SportsMatch>>({});
   const matchesCountRef = useRef(matches.length);
   matchesCountRef.current = matches.length;
+  const matchesFingerprintRef = useRef<string>(buildMatchesFingerprint(matches));
+  const lastScrollAtRef = useRef<number>(0);
+  const lastFetchAtRef = useRef<number>(0);
+  const selectedMatchIdRef = useRef<string | null>(selectedMatchId);
+  selectedMatchIdRef.current = selectedMatchId;
+  const pendingMatchesRef = useRef<{
+    matches: SportsMatch[];
+    parisDate: string;
+    serverTime: string;
+    fingerprint: string;
+  } | null>(null);
+  const flushMatchesTimerRef = useRef<number | null>(null);
   const alertSubsRef = useRef(alertSubs);
   alertSubsRef.current = alertSubs;
   const pushEnabledRef = useRef(prefs.pushAlertsEnabled);
   pushEnabledRef.current = prefs.pushAlertsEnabled;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const followedMatchIdsRef = useRef(followedMatchIds);
+  followedMatchIdsRef.current = followedMatchIds;
+  const matchesIdsSetRef = useRef<Set<string>>(new Set(matches.map((m) => m.id)));
+  matchesIdsSetRef.current = new Set(matches.map((m) => m.id));
+
+  const handleRealtimeMatchPatch = useCallback((patch: RealtimeMatchPatch) => {
+    const existingPrev = prevMatchesMapRef.current[patch.id];
+    if (existingPrev) {
+      prevMatchesMapRef.current[patch.id] = {
+        ...existingPrev,
+        status: patch.status,
+        homeScore: patch.homeScore,
+        awayScore: patch.awayScore,
+        minuteOrTime: patch.minuteOrTime,
+      };
+    }
+
+    setMatches((prev) => {
+      let changed = false;
+      const next = prev.map((item) => {
+        if (item.id !== patch.id) return item;
+        if (
+          item.status === patch.status &&
+          item.homeScore === patch.homeScore &&
+          item.awayScore === patch.awayScore &&
+          item.minuteOrTime === patch.minuteOrTime
+        ) {
+          return item;
+        }
+        changed = true;
+        return {
+          ...item,
+          status: patch.status,
+          homeScore: patch.homeScore,
+          awayScore: patch.awayScore,
+          minuteOrTime: patch.minuteOrTime,
+        };
+      });
+      if (!changed) return prev;
+      matchesFingerprintRef.current = buildMatchesFingerprint(next);
+      return next;
+    });
+  }, []);
+
+  const handleRealtimeAlertEvent = useCallback(
+    (event: RealtimeAlertEvent) => {
+      const sub = alertSubsRef.current[event.matchId];
+      if (sub && !sub.enabled) return;
+
+      if (sub?.enabled) {
+        if (event.triggerType !== 'kickoff' && !sub.triggers.includes(event.triggerType)) {
+          return;
+        }
+      } else {
+        if (!pushEnabledRef.current) return;
+        const isFollowed = followedMatchIdsRef.current.includes(event.matchId);
+        const isVisibleOnFeed = matchesIdsSetRef.current.has(event.matchId);
+        const isFavLeague = prefsRef.current.favoriteLeagues.includes(event.league);
+        if (!isFollowed && !isVisibleOnFeed && !isFavLeague && !event.isMajor) {
+          return;
+        }
+      }
+
+      void dispatchAlert({
+        dedupId: event.id,
+        matchId: event.matchId,
+        title: event.title,
+        body: event.body,
+        category: event.category,
+      });
+    },
+    [dispatchAlert],
+  );
+
+  useRealtimeAlerts({
+    enabled: isOnline,
+    onAlertEvent: handleRealtimeAlertEvent,
+    onMatchPatch: handleRealtimeMatchPatch,
+  });
 
   const syncUserProfile = useCallback(async (currentUser: User): Promise<boolean> => {
     if (!currentUser.emailVerified) {
@@ -282,9 +429,6 @@ export default function App() {
       }
 
       setProfileReady(true);
-      setApiError((prev) =>
-        prev === 'Synchronisation du profil en attente du réseau.' ? null : prev,
-      );
       return true;
     } catch (err) {
       if (isOfflineFirestoreError(err)) {
@@ -292,9 +436,6 @@ export default function App() {
           const cachedSnap = await getDocFromCache(userRef);
           if (cachedSnap.exists()) {
             setProfileReady(true);
-            setApiError((prev) =>
-              prev === 'Synchronisation du profil en attente du réseau.' ? null : prev,
-            );
             return true;
           }
         } catch {
@@ -305,7 +446,6 @@ export default function App() {
       }
 
       setProfileReady(false);
-      setApiError('Synchronisation du profil en attente du réseau.');
       try {
         handleFirestoreError(err, OperationType.GET, userPath);
       } catch {
@@ -498,6 +638,72 @@ export default function App() {
     };
   }, [authReady, user, profileReady]);
 
+  const applyMatchesSnapshot = useCallback(
+    (footballOnly: SportsMatch[], nextDate: string, serverTime: string, fingerprint: string) => {
+      matchesFingerprintRef.current = fingerprint;
+      setMatches(footballOnly);
+      if (nextDate) setParisDate(nextDate);
+      offlineCache.saveMatches(footballOnly, [], nextDate);
+      setLastSync(serverTime || new Date().toISOString());
+      setApiError(null);
+    },
+    [],
+  );
+
+  const schedulePendingMatchesFlush = useCallback(() => {
+    if (flushMatchesTimerRef.current !== null) {
+      window.clearTimeout(flushMatchesTimerRef.current);
+      flushMatchesTimerRef.current = null;
+    }
+    flushMatchesTimerRef.current = window.setTimeout(() => {
+      flushMatchesTimerRef.current = null;
+      const pending = pendingMatchesRef.current;
+      if (!pending) return;
+      const recentlyScrolled = Date.now() - lastScrollAtRef.current < 3000;
+      if (recentlyScrolled || selectedMatchIdRef.current !== null) {
+        schedulePendingMatchesFlush();
+        return;
+      }
+      pendingMatchesRef.current = null;
+      applyMatchesSnapshot(
+        pending.matches,
+        pending.parisDate,
+        pending.serverTime,
+        pending.fingerprint,
+      );
+    }, 3100);
+  }, [applyMatchesSnapshot]);
+
+  // Track user scroll/touch activity so background polls never trigger scroll jumps
+  useEffect(() => {
+    const markScrolling = () => {
+      lastScrollAtRef.current = Date.now();
+    };
+    window.addEventListener('scroll', markScrolling, { passive: true });
+    window.addEventListener('touchstart', markScrolling, { passive: true });
+    window.addEventListener('touchmove', markScrolling, { passive: true });
+    window.addEventListener('wheel', markScrolling, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', markScrolling);
+      window.removeEventListener('touchstart', markScrolling);
+      window.removeEventListener('touchmove', markScrolling);
+      window.removeEventListener('wheel', markScrolling);
+      if (flushMatchesTimerRef.current !== null) {
+        window.clearTimeout(flushMatchesTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Lock background page scroll cleanly while the match detail modal is open
+  useEffect(() => {
+    if (!selectedMatchId) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [selectedMatchId]);
+
   // Real-time search-grounded match feed & live goal/status alerts
   const fetchMatches = useCallback(
     async (forceRefresh = false) => {
@@ -508,6 +714,7 @@ export default function App() {
         setIsMatchesLoading(false);
         return;
       }
+      lastFetchAtRef.current = Date.now();
       if (forceRefresh) {
         setIsRefreshingMatches(true);
       } else {
@@ -526,8 +733,9 @@ export default function App() {
         if (Array.isArray(data.matches) && data.matches.length > 0) {
           const footballOnly = data.matches.filter((m) => m.sport === 'football');
           const nextDate = data.parisDate || '';
+          const serverTime = data.serverTime || new Date().toISOString();
 
-          // Detect live score changes & kickoffs vs previous poll snapshot
+          // Fallback diffing against poll snapshot (deduplicated with real-time WS/SSE stream)
           const prevMap = prevMatchesMapRef.current;
           const prevCount = Object.keys(prevMap).length;
           if (prevCount > 0 && pushEnabledRef.current) {
@@ -537,9 +745,8 @@ export default function App() {
               const prev = prevMap[m.id];
               if (!prev) continue;
               const sub = alertSubsRef.current[m.id];
+              if (sub && !sub.enabled) continue;
               const isSubscribed = Boolean(sub?.enabled);
-              const isAutoMonitored = m.isTrending || isMajorLeagueName(m.league);
-              if (!isSubscribed && !isAutoMonitored) continue;
 
               const scoreChanged =
                 (m.homeScore > prev.homeScore || m.awayScore > prev.awayScore) &&
@@ -553,6 +760,7 @@ export default function App() {
               if (scoreChanged) {
                 sentCount += 1;
                 void dispatchAlert({
+                  dedupId: `evt_${m.id}_goal_${m.homeScore}_${m.awayScore}`,
                   matchId: m.id,
                   title: `⚽ BUT ! ${m.homeShort} ${m.homeScore} – ${m.awayScore} ${m.awayShort}`,
                   body: `${m.league} · ${m.minuteOrTime} — Cliquez pour voir les buteurs et stats.`,
@@ -561,16 +769,18 @@ export default function App() {
               } else if (kickedOff) {
                 sentCount += 1;
                 void dispatchAlert({
+                  dedupId: `evt_${m.id}_kickoff`,
                   matchId: m.id,
-                  title: `Coup d'envoi · ${m.homeTeam} vs ${m.awayTeam}`,
+                  title: `▶ Coup d'envoi · ${m.homeTeam} vs ${m.awayTeam}`,
                   body: `${m.league} démarre en direct maintenant.`,
                   category: 'ai_signal',
                 });
               } else if (finished) {
                 sentCount += 1;
                 void dispatchAlert({
+                  dedupId: `evt_${m.id}_final_${m.homeScore}_${m.awayScore}`,
                   matchId: m.id,
-                  title: `Score final · ${m.homeShort} ${m.homeScore} – ${m.awayScore} ${m.awayShort}`,
+                  title: `🏁 Score final · ${m.homeShort} ${m.homeScore} – ${m.awayScore} ${m.awayShort}`,
                   body: `${m.league} · Match terminé.`,
                   category: 'momentum',
                 });
@@ -582,33 +792,52 @@ export default function App() {
           for (const m of footballOnly) nextPrevMap[m.id] = m;
           prevMatchesMapRef.current = nextPrevMap;
 
-          setMatches(footballOnly);
-          if (nextDate) setParisDate(nextDate);
-          offlineCache.saveMatches(footballOnly, [], nextDate);
-          setLastSync(data.serverTime || new Date().toISOString());
-          setApiError(null);
+          const nextFingerprint = buildMatchesFingerprint(footballOnly);
+          if (!forceRefresh && nextFingerprint === matchesFingerprintRef.current) {
+            return;
+          }
+
+          const recentlyScrolled = Date.now() - lastScrollAtRef.current < 3000;
+          if (!forceRefresh && (recentlyScrolled || selectedMatchIdRef.current !== null)) {
+            pendingMatchesRef.current = {
+              matches: footballOnly,
+              parisDate: nextDate,
+              serverTime,
+              fingerprint: nextFingerprint,
+            };
+            schedulePendingMatchesFlush();
+            return;
+          }
+
+          pendingMatchesRef.current = null;
+          applyMatchesSnapshot(footballOnly, nextDate, serverTime, nextFingerprint);
         }
       } catch (err) {
-        setApiError(
-          err instanceof Error
-            ? err.message
-            : 'Erreur lors de la synchronisation du calendrier sportif.',
-        );
+        if (forceRefresh || matchesCountRef.current === 0) {
+          setApiError(
+            err instanceof Error
+              ? err.message
+              : 'Erreur lors de la synchronisation du calendrier sportif.',
+          );
+        }
       } finally {
         setIsMatchesLoading(false);
         setIsRefreshingMatches(false);
       }
     },
-    [isOnline, dispatchAlert],
+    [isOnline, dispatchAlert, applyMatchesSnapshot, schedulePendingMatchesFlush],
   );
 
   useEffect(() => {
     fetchMatches(false);
     if (!isOnline) return;
-    const pollMs = 10000;
+    const pollMs = 25000;
     const interval = window.setInterval(() => fetchMatches(false), pollMs);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') {
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - lastFetchAtRef.current > 15000
+      ) {
         fetchMatches(false);
       }
     };
@@ -639,19 +868,147 @@ export default function App() {
       if (!resp.ok) return;
       const data = await parseJsonSafe<{ quota?: SaasQuotaStatus }>(resp);
       if (data.quota) {
-        setSaasQuota(data.quota);
-        if (data.quota.plan === 'premium') {
+        const q = data.quota;
+        const resetDate = q.resetDateParis || getTodayParisIso();
+        const syncedIds = offlineCache.syncDailyUnlockedMatchIds(
+          q.unlockedMatchIds || [],
+          resetDate,
+        );
+        const mergedUsed = Math.max(q.usedToday, syncedIds.length);
+        setUnlockedMatchIds(syncedIds);
+        setSaasQuota({
+          ...q,
+          usedToday: mergedUsed,
+          remainingToday:
+            q.dailyLimit != null ? Math.max(0, q.dailyLimit - mergedUsed) : null,
+          unlockedMatchIds: syncedIds,
+        });
+        if (q.plan === 'premium') {
           setQuotaExceeded(false);
+        } else if (q.dailyLimit != null && mergedUsed >= q.dailyLimit) {
+          setQuotaExceeded(true);
         }
       }
     } catch {
       // Non-fatal quota refresh
     }
-  }, [isOnline, user, prefs.subscriptionTier]);
+  }, [isOnline, user, prefs.subscriptionTier, getTodayParisIso]);
 
   useEffect(() => {
     void refreshSaasQuota();
   }, [refreshSaasQuota]);
+
+  const handleOpenMatch = useCallback(
+    (matchId: string) => {
+      if (prefs.subscriptionTier === 'premium') {
+        setSelectedMatchId(matchId);
+        return;
+      }
+
+      const today = getTodayParisIso();
+      const serverIds = saasQuota.unlockedMatchIds || [];
+      const combined = Array.from(
+        new Set([...offlineCache.getDailyUnlockedMatchIds(today), ...unlockedMatchIds, ...serverIds]),
+      );
+
+      const alreadyUnlocked = combined.slice(0, FREE_DAILY_AI_LIMIT).includes(matchId);
+      const effectiveUsed = Math.max(combined.length, saasQuota.usedToday);
+
+      if (alreadyUnlocked) {
+        setSelectedMatchId(matchId);
+        return;
+      }
+
+      if (effectiveUsed >= FREE_DAILY_AI_LIMIT || quotaExceeded) {
+        setQuotaExceeded(true);
+        setSelectedMatchId(matchId);
+        return;
+      }
+
+      // Immediately consume 1 of the 3 daily accesses on click
+      const recorded = offlineCache.recordDailyUnlockedMatchId(
+        matchId,
+        today,
+        FREE_DAILY_AI_LIMIT,
+      );
+      if (!recorded.allowed) {
+        setQuotaExceeded(true);
+        setSelectedMatchId(matchId);
+        return;
+      }
+
+      const nextIds = recorded.matchIds;
+      setUnlockedMatchIds(nextIds);
+      setSaasQuota((prev) => ({
+        ...prev,
+        usedToday: Math.max(prev.usedToday, nextIds.length),
+        remainingToday:
+          prev.dailyLimit != null
+            ? Math.max(0, prev.dailyLimit - Math.max(prev.usedToday, nextIds.length))
+            : null,
+        resetDateParis: today,
+        unlockedMatchIds: nextIds,
+      }));
+      if (nextIds.length >= FREE_DAILY_AI_LIMIT) {
+        setQuotaExceeded(true);
+      }
+
+      setSelectedMatchId(matchId);
+
+      if (isOnline) {
+        void (async () => {
+          try {
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            if (user) {
+              try {
+                const token = await user.getIdToken();
+                headers.Authorization = `Bearer ${token}`;
+              } catch {
+                // IP-bound quota fallback
+              }
+            }
+            const resp = await fetch('/api/saas/consume', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ matchId }),
+            });
+            const data = await parseJsonSafe<{ quota?: SaasQuotaStatus; code?: string }>(resp);
+            if (data.quota) {
+              const synced = offlineCache.syncDailyUnlockedMatchIds(
+                data.quota.unlockedMatchIds || [],
+                data.quota.resetDateParis || today,
+              );
+              setUnlockedMatchIds(synced);
+              setSaasQuota({
+                ...data.quota,
+                usedToday: Math.max(data.quota.usedToday, synced.length),
+                remainingToday:
+                  data.quota.dailyLimit != null
+                    ? Math.max(0, data.quota.dailyLimit - Math.max(data.quota.usedToday, synced.length))
+                    : null,
+                unlockedMatchIds: synced,
+              });
+            }
+            if (resp.status === 402 || data.code === 'SAAS_QUOTA_EXCEEDED') {
+              setQuotaExceeded(true);
+            }
+          } catch {
+            // Non-fatal background sync
+          }
+        })();
+      }
+    },
+    [
+      prefs.subscriptionTier,
+      getTodayParisIso,
+      saasQuota.unlockedMatchIds,
+      saasQuota.usedToday,
+      unlockedMatchIds,
+      quotaExceeded,
+      isOnline,
+      user,
+    ],
+  );
 
   const handleSignIn = async () => {
     try {
@@ -761,14 +1118,67 @@ export default function App() {
       setIsEvaluating(true);
       setApiError(null);
       try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (user) {
+          try {
+            const token = await user.getIdToken();
+            headers.Authorization = `Bearer ${token}`;
+          } catch {
+            // Proceed with IP-bound free quota
+          }
+        }
         const resp = await fetch('/api/decisions/evaluate', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ match, userProfile: prefs }),
         });
-        const data = await parseJsonSafe<{ evaluation?: DecisionEvaluation; error?: string }>(resp);
+        const data = await parseJsonSafe<{
+          evaluation?: DecisionEvaluation;
+          quota?: SaasQuotaStatus;
+          code?: string;
+          error?: string;
+        }>(resp);
+
+        if (data.quota) {
+          const synced = offlineCache.syncDailyUnlockedMatchIds(
+            data.quota.unlockedMatchIds || [],
+            data.quota.resetDateParis || getTodayParisIso(),
+          );
+          setUnlockedMatchIds(synced);
+          setSaasQuota({
+            ...data.quota,
+            usedToday: Math.max(data.quota.usedToday, synced.length),
+            remainingToday:
+              data.quota.dailyLimit != null
+                ? Math.max(0, data.quota.dailyLimit - Math.max(data.quota.usedToday, synced.length))
+                : null,
+            unlockedMatchIds: synced,
+          });
+        }
+
+        if (resp.status === 402 || data.code === 'SAAS_QUOTA_EXCEEDED') {
+          setQuotaExceeded(true);
+          return;
+        }
+
         if (!resp.ok || !data.evaluation) {
           throw new Error(data.error || 'Erreur lors de l’évaluation IA.');
+        }
+
+        const today = getTodayParisIso();
+        const recorded = offlineCache.recordDailyUnlockedMatchId(
+          match.id,
+          today,
+          FREE_DAILY_AI_LIMIT,
+        );
+        setUnlockedMatchIds(recorded.matchIds);
+        if (
+          prefs.subscriptionTier !== 'premium' &&
+          recorded.matchIds.length >= FREE_DAILY_AI_LIMIT
+        ) {
+          setQuotaExceeded(true);
+        } else {
+          setQuotaExceeded(false);
         }
         const evalItem = data.evaluation;
         setEvaluations((prev) => ({ ...prev, [evalItem.matchId]: evalItem }));
@@ -823,7 +1233,20 @@ export default function App() {
         }>(resp);
 
         if (data.quota) {
-          setSaasQuota(data.quota);
+          const synced = offlineCache.syncDailyUnlockedMatchIds(
+            data.quota.unlockedMatchIds || [],
+            data.quota.resetDateParis || getTodayParisIso(),
+          );
+          setUnlockedMatchIds(synced);
+          setSaasQuota({
+            ...data.quota,
+            usedToday: Math.max(data.quota.usedToday, synced.length),
+            remainingToday:
+              data.quota.dailyLimit != null
+                ? Math.max(0, data.quota.dailyLimit - Math.max(data.quota.usedToday, synced.length))
+                : null,
+            unlockedMatchIds: synced,
+          });
         }
 
         if (resp.status === 402 || data.code === 'SAAS_QUOTA_EXCEEDED') {
@@ -835,7 +1258,21 @@ export default function App() {
           throw new Error(data.error || 'Erreur lors de l’analyse tactique.');
         }
 
-        setQuotaExceeded(false);
+        const today = getTodayParisIso();
+        const recorded = offlineCache.recordDailyUnlockedMatchId(
+          match.id,
+          today,
+          FREE_DAILY_AI_LIMIT,
+        );
+        setUnlockedMatchIds(recorded.matchIds);
+        if (
+          prefs.subscriptionTier !== 'premium' &&
+          recorded.matchIds.length >= FREE_DAILY_AI_LIMIT
+        ) {
+          setQuotaExceeded(true);
+        } else {
+          setQuotaExceeded(false);
+        }
         const analysisItem = data.analysis;
         setAnalyses((prev) => ({ ...prev, [analysisItem.matchId]: analysisItem }));
         offlineCache.saveAnalysis(analysisItem);
@@ -939,6 +1376,22 @@ export default function App() {
       }
     }
   };
+
+  const autoSettledPickIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (matches.length === 0 || picks.length === 0) return;
+    for (const pick of picks) {
+      if (pick.status !== 'pending' || autoSettledPickIdsRef.current.has(pick.id)) continue;
+      const linked = matches.find((m) => m.id === pick.matchId);
+      if (!linked || linked.status !== 'finished') continue;
+      const outcome = evaluatePickOutcome(pick.market, linked);
+      if (outcome) {
+        autoSettledPickIdsRef.current.add(pick.id);
+        void handleSettlePick(pick.id, outcome);
+      }
+    }
+  }, [matches, picks]);
 
   const handleDeletePick = async (pickId: string) => {
     const next = picks.filter((p) => p.id !== pickId);
@@ -1253,16 +1706,21 @@ export default function App() {
     const isFavoriteSport = prefs.favoriteSports.includes(match.sport);
     const isFavorite = isFavoriteLeague || isFavoriteSport;
 
+    const isCardQuotaLocked =
+      prefs.subscriptionTier !== 'premium' &&
+      (quotaExceeded || unlockedMatchIds.length >= FREE_DAILY_AI_LIMIT) &&
+      !unlockedMatchIds.slice(0, FREE_DAILY_AI_LIMIT).includes(match.id);
+
     return (
       <article
         key={match.id}
         role="button"
         tabIndex={0}
-        onClick={() => setSelectedMatchId(match.id)}
+        onClick={() => handleOpenMatch(match.id)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            setSelectedMatchId(match.id);
+            handleOpenMatch(match.id);
           }
         }}
         className={`bg-[#131a26] border rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-emerald-500/50 hover:bg-[#161f2d] transition-colors min-w-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/50 ${
@@ -1271,7 +1729,7 @@ export default function App() {
       >
         <div className="space-y-3 min-w-0">
           <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-            <div className="flex items-center gap-1.5 min-w-0 truncate">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
               {match.status === 'live' && (
                 <>
                   <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold shrink-0">
@@ -1325,17 +1783,21 @@ export default function App() {
                   <span aria-hidden="true">·</span>
                 </>
               )}
-              <span className="truncate">{match.league}</span>
-              <span aria-hidden="true">·</span>
-              <span className="truncate shrink-0">{match.matchDateLabel}</span>
+              <span className="truncate min-w-0">{match.league}</span>
+              <span aria-hidden="true" className="shrink-0">·</span>
+              <span className="shrink-0">{match.matchDateLabel}</span>
             </div>
 
             <span
-              className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
-                safety.priorityTier === 'priority_safe' ? 'text-emerald-400' : 'text-slate-300'
+              className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 inline-flex items-center gap-1 ${
+                safety.priorityTier === 'priority_safe'
+                  ? 'text-emerald-400'
+                  : 'text-slate-300'
               }`}
             >
-              {rankItem ? `Match ${rankItem.fitNormalized}%` : `Sûreté ${safety.safetyScore}%`}
+              {rankItem
+                ? `Match ${rankItem.fitNormalized}%`
+                : `Sûreté ${safety.safetyScore}%`}
             </span>
           </div>
 
@@ -1401,13 +1863,15 @@ export default function App() {
             </div>
           </div>
 
-          <div className="text-xs text-emerald-300 font-medium truncate">
-            {evalItem
-              ? `IA : ${evalItem.recommendedMarketLabel} · Mise ${evalItem.kellyStakePct}%`
-              : safety.priorityTier === 'priority_safe'
-                ? `Option Sûre : ${safety.safeMarketLabel} (~${safety.doubleChanceProb}%)`
-                : `Analyse Tactique : xG ${(match.stats.xgHome + match.stats.xgAway).toFixed(2)} · ${safety.safeMarketLabel}`}
-          </div>
+          {prefs.subscriptionTier === 'premium' && (
+            <div className="text-xs text-emerald-300 font-medium truncate">
+              {evalItem
+                ? `IA : ${evalItem.recommendedMarketLabel} · Mise ${evalItem.kellyStakePct}%`
+                : safety.priorityTier === 'priority_safe'
+                  ? `Option Sûre : ${safety.safeMarketLabel} (~${safety.doubleChanceProb}%)`
+                  : `Analyse Tactique : xG ${(match.stats.xgHome + match.stats.xgAway).toFixed(2)} · ${safety.safeMarketLabel}`}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2 pt-2 border-t border-white/10">
@@ -1415,12 +1879,17 @@ export default function App() {
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              setSelectedMatchId(match.id);
+              handleOpenMatch(match.id);
             }}
-            className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-xs hover:bg-emerald-400 transition-colors flex items-center justify-center gap-1.5"
+            className={`flex-1 min-h-[44px] px-3.5 py-2 rounded-xl font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 ${
+              isCardQuotaLocked
+                ? 'bg-amber-500/15 border border-amber-500/35 text-amber-300 hover:bg-amber-500/25'
+                : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+            }`}
           >
-            <span>{t.statsAndAi}</span>
-            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+            {isCardQuotaLocked && <Lock className="w-3.5 h-3.5 shrink-0" />}
+            <span>{isCardQuotaLocked ? 'Verrouillé · Pro Élite' : t.statsAndAi}</span>
+            {!isCardQuotaLocked && <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
           </button>
           <button
             type="button"
@@ -1445,7 +1914,7 @@ export default function App() {
   const handleSplashFinish = useCallback(() => setShowSplash(false), []);
 
   return (
-    <div className="min-h-[100dvh] w-full max-w-full overflow-x-clip bg-[#0b0f17] text-slate-100 flex flex-col">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#0b0f17] text-slate-100 flex flex-col no-scroll-anchor">
       {showSplash && (
         <StartupSplash
           subtitle={t.splashSubtitle}
@@ -1459,9 +1928,18 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('pronostics')}
-            className="font-display text-2xl font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2.5 font-display text-2xl font-bold tracking-tight text-white whitespace-nowrap shrink-0"
           >
-            ApexProno
+            <img
+              src={APEX_LOGO_DATA_URL}
+              alt="Logo ApexProno"
+              decoding="sync"
+              fetchPriority="high"
+              className="w-9 h-9 rounded-xl object-cover border border-white/10 shrink-0"
+            />
+            <span>
+              Apex<span className="text-emerald-400">Prono</span>
+            </span>
           </button>
 
           <nav className="flex items-center gap-6 text-sm font-medium">
@@ -1562,9 +2040,22 @@ export default function App() {
       {/* Compact Mobile Top Bar with iOS Safe-Area Top */}
       <header className="md:hidden sticky top-0 z-30 pt-safe bg-[#0b0f17]/95 backdrop-blur-md border-b border-white/10">
         <div className="h-12 px-3.5 flex items-center justify-between gap-2">
-          <span className="font-display text-xl font-bold tracking-tight text-white whitespace-nowrap shrink-0">
-            ApexProno
-          </span>
+          <button
+            type="button"
+            onClick={() => setActiveTab('pronostics')}
+            className="inline-flex items-center gap-2 font-display text-xl font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+          >
+            <img
+              src={APEX_LOGO_DATA_URL}
+              alt="Logo ApexProno"
+              decoding="sync"
+              fetchPriority="high"
+              className="w-7 h-7 rounded-lg object-cover border border-white/10 shrink-0"
+            />
+            <span>
+              Apex<span className="text-emerald-400">Prono</span>
+            </span>
+          </button>
           <div className="flex items-center gap-2 shrink-0">
             <div
               role="group"
@@ -1609,7 +2100,7 @@ export default function App() {
       </header>
 
       {/* Main Content Canvas */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-4 sm:pt-5 pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-10 space-y-5 min-w-0">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-4 sm:pt-5 pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-10 space-y-5 min-w-0 no-scroll-anchor">
         {needRefresh && (
           <div className="rounded-2xl bg-emerald-500/15 border border-emerald-500/40 px-4 py-3 flex items-center justify-between gap-3 text-xs text-emerald-200">
             <div className="flex items-center gap-2.5">
@@ -1665,14 +2156,14 @@ export default function App() {
                 <section
                   role="button"
                   tabIndex={0}
-                  onClick={() => setSelectedMatchId(featuredMatch.id)}
+                  onClick={() => handleOpenMatch(featuredMatch.id)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      setSelectedMatchId(featuredMatch.id);
+                      handleOpenMatch(featuredMatch.id);
                     }
                   }}
-                  className="relative rounded-3xl overflow-hidden border border-white/10 hover:border-emerald-500/40 bg-[#131a26] min-h-[260px] flex flex-col justify-end cursor-pointer transition-colors text-left"
+                  className="relative rounded-3xl overflow-hidden border border-white/10 hover:border-emerald-500/40 bg-[#131a26] h-[268px] sm:h-[292px] flex flex-col justify-end cursor-pointer transition-colors text-left"
                 >
                   {!heroImgError ? (
                     <img
@@ -1687,7 +2178,7 @@ export default function App() {
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-[#0b0f17] via-[#0b0f17]/75 to-transparent" />
 
-                  <div className="relative p-5 sm:p-7 space-y-4">
+                  <div className="relative p-5 sm:p-7 space-y-3 sm:space-y-4">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
                       {featuredMatch.status === 'live' ? (
                         <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
@@ -1732,16 +2223,16 @@ export default function App() {
                     </div>
 
                     <div className="flex flex-wrap items-end justify-between gap-4">
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <h1
-                          className="font-display text-3xl sm:text-5xl font-bold text-white tracking-tight"
+                          className="font-display text-3xl sm:text-5xl font-bold text-white tracking-tight line-clamp-2"
                           style={{ textWrap: 'balance' }}
                         >
                           {featuredMatch.status === 'upcoming'
                             ? `${featuredMatch.homeTeam} vs ${featuredMatch.awayTeam}`
                             : `${featuredMatch.homeTeam} ${featuredMatch.homeScore} – ${featuredMatch.awayScore} ${featuredMatch.awayTeam}`}
                         </h1>
-                        <p className="text-xs sm:text-sm text-slate-300 mt-1.5 max-w-xl">
+                        <p className="text-xs sm:text-sm text-slate-300 mt-1.5 max-w-xl line-clamp-2">
                           {featuredMatch.tacticalContext}
                         </p>
                       </div>
@@ -1751,7 +2242,7 @@ export default function App() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelectedMatchId(featuredMatch.id);
+                            handleOpenMatch(featuredMatch.id);
                           }}
                           className="min-h-[48px] px-5 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm flex items-center gap-2 hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0"
                         >
@@ -1763,7 +2254,7 @@ export default function App() {
                   </div>
                 </section>
               ) : (
-                <section className="rounded-3xl border border-white/10 bg-[#131a26] min-h-[260px] p-6 sm:p-8 flex flex-col justify-center gap-3 animate-pulse">
+                <section className="rounded-3xl border border-white/10 bg-[#131a26] h-[268px] sm:h-[292px] p-6 sm:p-8 flex flex-col justify-center gap-3 animate-pulse">
                   <div className="text-xs font-semibold text-emerald-400">{t.syncingCalendar}</div>
                   <div className="h-9 w-3/4 rounded-xl bg-white/5" />
                   <div className="h-4 w-2/3 rounded-lg bg-white/5" />
@@ -1784,22 +2275,22 @@ export default function App() {
                     </span>
                   </span>
                   <span className="text-[11px] font-mono text-slate-400 shrink-0">
-                    {liveTickerIsLive ? t.scrollHintLabel : '10 s'}
+                    {liveTickerIsLive ? t.scrollHintLabel : '25 s'}
                   </span>
                 </div>
 
                 {liveTickerMatches.length === 0 ? (
-                  <div className="text-xs text-slate-400 py-1">
+                  <div className="min-h-[64px] flex items-center text-xs text-slate-400 py-1">
                     {t.liveTickerEmptyConfigured}
                   </div>
                 ) : (
-                  <div className="w-full max-w-full min-w-0 flex flex-nowrap items-stretch gap-2.5 overflow-x-auto no-scrollbar touch-pan-x snap-x snap-mandatory pb-0.5">
+                  <div className="w-full max-w-full min-w-0 min-h-[64px] flex flex-nowrap items-stretch gap-2.5 overflow-x-auto no-scrollbar touch-pan-x pb-0.5">
                     {liveTickerMatches.map((lm) => (
                       <button
                         key={lm.id}
                         type="button"
-                        onClick={() => setSelectedMatchId(lm.id)}
-                        className="snap-start shrink-0 min-w-[172px] max-w-[205px] p-3 rounded-xl bg-[#131a26] border border-white/10 hover:border-emerald-400/60 transition-colors text-left flex flex-col justify-between gap-1.5"
+                        onClick={() => handleOpenMatch(lm.id)}
+                        className="shrink-0 min-w-[172px] max-w-[205px] p-3 rounded-xl bg-[#131a26] border border-white/10 hover:border-emerald-400/60 transition-colors text-left flex flex-col justify-between gap-1.5"
                       >
                         <div className="flex items-center justify-between gap-2 text-[10px]">
                           <span className="font-semibold truncate text-emerald-400">
@@ -1909,7 +2400,7 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
+              <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4 no-scroll-anchor">
                 {filteredMatches.map((match) => renderMatchCard(match))}
               </div>
             )}
@@ -1921,11 +2412,12 @@ export default function App() {
             matches={matches}
             prefs={prefs}
             saasQuota={saasQuota}
+            quotaExceeded={quotaExceeded}
             isAuthenticated={Boolean(user)}
             isOnline={isOnline}
             onSignIn={handleSignIn}
             onVerifySubscription={handleVerifySubscription}
-            onSelectMatch={(m) => setSelectedMatchId(m.id)}
+            onSelectMatch={(m) => handleOpenMatch(m.id)}
           />
         )}
 
@@ -1943,7 +2435,7 @@ export default function App() {
             onUpdateTrigger={handleUpdateAlertTrigger}
             onSendTestAlert={handleSendTestAlert}
             onMarkAllRead={markAllRead}
-            onSelectMatch={(m) => setSelectedMatchId(m.id)}
+            onSelectMatch={(m) => handleOpenMatch(m.id)}
           />
         )}
 
@@ -1954,6 +2446,7 @@ export default function App() {
             prefs={prefs}
             saasQuota={saasQuota}
             picks={picks}
+            matches={matches}
             isOnline={isOnline}
             manualOfflineMode={manualOfflineMode}
             lastSync={lastSync}
@@ -2032,7 +2525,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              if (latestToast.matchId) setSelectedMatchId(latestToast.matchId);
+              if (latestToast.matchId) handleOpenMatch(latestToast.matchId);
               dismissToast();
             }}
             className="flex items-start gap-2.5 text-left min-w-0 flex-1"
@@ -2070,6 +2563,7 @@ export default function App() {
         ranking={selectedMatch ? rankings[selectedMatch.id] : undefined}
         prefs={prefs}
         saasQuota={saasQuota}
+        unlockedMatchIds={unlockedMatchIds}
         quotaExceeded={quotaExceeded}
         language={language}
         isOnline={isOnline}

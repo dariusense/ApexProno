@@ -17,14 +17,17 @@ import {
 import {
   AVAILABLE_LEAGUES,
   FREE_DAILY_AI_LIMIT,
+  evaluatePickOutcome,
   type AppLanguage,
   type RiskProfile,
   type SaasQuotaStatus,
   type SportId,
+  type SportsMatch,
 } from '../shared/sportsData';
 import { LANGUAGE_OPTIONS } from '../i18n/translations';
 import type { LocalUserPreferences, SavedPickItem } from '../services/offlineCache';
 import { PWAInstallButton } from './PWAInstallButton';
+import { SupportContactCard } from './SupportContactCard';
 
 interface ProfileAndOfflineViewProps {
   user: User | null;
@@ -34,6 +37,7 @@ interface ProfileAndOfflineViewProps {
   language: AppLanguage;
   onChangeLanguage: (lang: AppLanguage) => void;
   picks: SavedPickItem[];
+  matches: SportsMatch[];
   isOnline: boolean;
   manualOfflineMode: boolean;
   lastSync: string | null;
@@ -69,6 +73,7 @@ export const ProfileAndOfflineView: React.FC<ProfileAndOfflineViewProps> = ({
   language,
   onChangeLanguage,
   picks,
+  matches,
   isOnline,
   manualOfflineMode,
   lastSync,
@@ -411,74 +416,122 @@ export const ProfileAndOfflineView: React.FC<ProfileAndOfflineViewProps> = ({
             </div>
           ) : (
             <div className="space-y-3">
-              {picks.map((pick) => (
-                <div
-                  key={pick.id}
-                  className="bg-[#131a26] border border-white/10 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="space-y-1 min-w-0">
-                    <div className="text-xs text-slate-400">
-                      {pick.sport.toUpperCase()} · Fiabilité {pick.confidence}% ·{' '}
-                      <span
-                        className={
-                          pick.status === 'won'
-                            ? 'text-emerald-400 font-semibold'
-                            : pick.status === 'lost'
-                              ? 'text-rose-400 font-semibold'
-                              : 'text-amber-300 font-semibold'
-                        }
-                      >
-                        {pick.status === 'won'
-                          ? 'Gagné'
-                          : pick.status === 'lost'
-                            ? 'Perdu'
-                            : 'En cours'}
-                      </span>
-                    </div>
-                    <div className="text-sm font-semibold text-white truncate">
-                      {pick.matchTitle}
-                    </div>
-                    <div className="text-xs text-slate-300 font-mono tabular-nums">
-                      {pick.market} · Cote {pick.odds.toFixed(2)} · Mise {pick.stake} €
-                    </div>
-                  </div>
+              {picks.map((pick) => {
+                const linkedMatch = matches.find((m) => m.id === pick.matchId);
+                const autoOutcome = linkedMatch ? evaluatePickOutcome(pick.market, linkedMatch) : null;
+                const effectiveStatus =
+                  pick.status !== 'pending'
+                    ? pick.status
+                    : autoOutcome ?? 'pending';
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {pick.status === 'pending' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => onSettlePick(pick.id, 'won')}
-                          className="min-h-[44px] px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center gap-1 hover:bg-emerald-500/25 transition-colors"
+                const statusLabel =
+                  effectiveStatus === 'won'
+                    ? 'Gagné'
+                    : effectiveStatus === 'lost'
+                      ? 'Perdu'
+                      : effectiveStatus === 'void'
+                        ? 'Annulé'
+                        : 'En cours';
+
+                return (
+                  <div
+                    key={pick.id}
+                    className="bg-[#131a26] border border-white/10 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="text-xs text-slate-400 flex flex-wrap items-center gap-1.5">
+                        <span>{pick.sport.toUpperCase()}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>Fiabilité {pick.confidence}%</span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={`inline-flex items-center gap-1 font-semibold ${
+                            effectiveStatus === 'won'
+                              ? 'text-emerald-400'
+                              : effectiveStatus === 'lost'
+                                ? 'text-rose-400'
+                                : 'text-amber-300'
+                          }`}
                         >
-                          <CheckCircle2 className="w-4 h-4" />
-                          <span>Gagné</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSettlePick(pick.id, 'lost')}
-                          className="min-h-[44px] px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-medium flex items-center gap-1 hover:bg-rose-500/25 transition-colors"
+                          {effectiveStatus === 'won' && <CheckCircle2 className="w-3.5 h-3.5" />}
+                          {effectiveStatus === 'lost' && <XCircle className="w-3.5 h-3.5" />}
+                          <span>Statut : {statusLabel}</span>
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-sm font-semibold text-white truncate">
+                          {pick.matchTitle}
+                        </div>
+                        {linkedMatch && (
+                          <div className="font-mono text-xs font-bold tabular-nums shrink-0 px-2.5 py-0.5 rounded-lg bg-[#0b0f17] border border-white/10 text-slate-100">
+                            {linkedMatch.status === 'live'
+                              ? `Score ${linkedMatch.homeScore} – ${linkedMatch.awayScore} · ${linkedMatch.minuteOrTime}`
+                              : linkedMatch.status === 'finished'
+                                ? `Score final ${linkedMatch.homeScore} – ${linkedMatch.awayScore}`
+                                : `Coup d’envoi ${linkedMatch.minuteOrTime}`}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="text-xs text-slate-300 font-mono tabular-nums">
+                        {pick.market} · Cote {pick.odds.toFixed(2)} · Mise {pick.stake} €
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {effectiveStatus === 'pending' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onSettlePick(pick.id, 'won')}
+                            className="min-h-[44px] px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center gap-1 hover:bg-emerald-500/25 transition-colors"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>Gagné</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSettlePick(pick.id, 'lost')}
+                            className="min-h-[44px] px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-medium flex items-center gap-1 hover:bg-rose-500/25 transition-colors"
+                          >
+                            <XCircle className="w-4 h-4" />
+                            <span>Perdu</span>
+                          </button>
+                        </>
+                      ) : (
+                        <div
+                          className={`min-h-[40px] px-3.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 ${
+                            effectiveStatus === 'won'
+                              ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                              : effectiveStatus === 'lost'
+                                ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                                : 'bg-white/5 border-white/10 text-slate-300'
+                          }`}
                         >
-                          <XCircle className="w-4 h-4" />
-                          <span>Perdu</span>
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onDeletePick(pick.id)}
-                      aria-label="Supprimer le pronostic"
-                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/5 text-slate-400 hover:text-rose-300 hover:bg-white/10 transition-colors"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                          {effectiveStatus === 'won' && <CheckCircle2 className="w-4 h-4" />}
+                          {effectiveStatus === 'lost' && <XCircle className="w-4 h-4" />}
+                          <span>{statusLabel}</span>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onDeletePick(pick.id)}
+                        aria-label="Supprimer le pronostic"
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/5 text-slate-400 hover:text-rose-300 hover:bg-white/10 transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
       </div>
+
+      <SupportContactCard user={user} isOnline={isOnline} onSignIn={onSignIn} />
     </div>
   );
 };

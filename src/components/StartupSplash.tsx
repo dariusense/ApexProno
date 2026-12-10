@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { APEX_LOGO_DATA_URL } from '../assets/apexLogoInline';
 
 interface StartupSplashProps {
   subtitle: string;
@@ -44,33 +45,14 @@ export const StartupSplash: React.FC<StartupSplashProps> = ({
       }`}
     >
       <div className="flex flex-col items-center text-center gap-5 max-w-xs w-full">
-        <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl bg-[#131a26] border border-white/10 flex items-center justify-center shadow-2xl shadow-emerald-950/40">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 512 512"
-            fill="none"
-            className="w-16 h-16 sm:w-20 sm:h-20"
-            aria-hidden="true"
-          >
-            <rect width="512" height="512" rx="112" fill="#0B0F17" />
-            <rect x="24" y="24" width="464" height="464" rx="92" stroke="#1E293B" strokeWidth="8" />
-            <path
-              d="M124 352L204 248L276 292L388 152"
-              stroke="#10B981"
-              strokeWidth="32"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M320 152H388V220"
-              stroke="#10B981"
-              strokeWidth="32"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <circle cx="204" cy="248" r="18" fill="#F8FAFC" />
-            <circle cx="276" cy="292" r="18" fill="#F8FAFC" />
-          </svg>
+        <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-3xl overflow-hidden bg-[#0b0f17] border border-emerald-500/25 flex items-center justify-center shadow-2xl shadow-emerald-950/40">
+          <img
+            src={APEX_LOGO_DATA_URL}
+            alt="Logo ApexProno"
+            decoding="sync"
+            fetchPriority="high"
+            className="w-full h-full object-cover"
+          />
         </div>
 
         <div className="space-y-1.5">

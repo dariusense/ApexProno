@@ -7,22 +7,29 @@
 }
 
 @layer base {
-  html,
-  body {
-    max-width: 100%;
-    overflow-x: clip;
-  }
-
   html {
     font-family: var(--font-sans);
     background-color: #0b0f17;
     color: #f1f5f9;
     -webkit-tap-highlight-color: transparent;
+    overflow-anchor: none;
+    overscroll-behavior-y: none;
+  }
+
+  body {
+    max-width: 100%;
+    overflow-x: clip;
+    overflow-anchor: none;
+    overscroll-behavior-y: none;
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+.no-scroll-anchor {
+  overflow-anchor: none;
 }
 
 .pt-safe {

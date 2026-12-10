@@ -241,6 +241,74 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSupportMessageCreate(data) {
+      return data.keys().hasAll([
+          'userId',
+          'userEmail',
+          'userName',
+          'subject',
+          'message',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'userEmail',
+          'userName',
+          'subject',
+          'message',
+          'status',
+          'createdAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 160
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1500
+        && data.status == 'nouveau'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSupportMessageUpdate(data) {
+      return data.keys().hasAll([
+          'userId',
+          'userEmail',
+          'userName',
+          'subject',
+          'message',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'userEmail',
+          'userName',
+          'subject',
+          'message',
+          'status',
+          'createdAt',
+          'adminReply',
+          'replySenderName',
+          'repliedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 160
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1500
+        && data.status in ['nouveau', 'traite']
+        && data.createdAt is timestamp
+        && (
+          !('adminReply' in data.keys())
+          || (
+            data.adminReply is string && data.adminReply.size() >= 1 && data.adminReply.size() <= 2000
+            && 'replySenderName' in data.keys() && data.replySenderName == 'ApexProno Support'
+            && 'repliedAt' in data.keys() && data.repliedAt is timestamp
+          )
+        );
+    }
+
     // 4. Collection Match Blocks
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -383,6 +451,39 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
 
       allow update: if false;
+      allow delete: if false;
+    }
+
+    match /supportMessages/{messageId} {
+      allow get: if isValidId(messageId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+
+      allow create: if isValidId(messageId)
+        && isSignedIn()
+        && isValidSupportMessageCreate(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update: if isValidId(messageId)
+        && isAdmin()
+        && isValidSupportMessageUpdate(incoming())
+        && incoming().userId == existing().userId
+        && incoming().userEmail == existing().userEmail
+        && incoming().userName == existing().userName
+        && incoming().subject == existing().subject
+        && incoming().message == existing().message
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action: Toggle Ticket Status
+          incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          ||
+          // Action: Send or Edit Reply as ApexProno Support
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'replySenderName', 'repliedAt'])
+            && incoming().replySenderName == 'ApexProno Support'
+            && incoming().repliedAt == request.time
+          )
+        );
+
       allow delete: if false;
     }
   }

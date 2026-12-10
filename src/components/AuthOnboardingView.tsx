@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Globe, LockOpen, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
 import type { RiskProfile, SportId } from '../shared/sportsData';
+import { APEX_LOGO_DATA_URL } from '../assets/apexLogoInline';
 
 export interface OnboardingRegistrationInput {
   pseudo: string;
@@ -77,8 +78,16 @@ export const AuthOnboardingView: React.FC<AuthOnboardingViewProps> = ({
         {/* Left Editorial Pitch */}
         <div className="lg:col-span-5 relative p-6 sm:p-8 flex flex-col justify-between bg-[#0f1622] border-b lg:border-b-0 lg:border-r border-white/10">
           <div className="space-y-4">
-            <div className="font-display text-3xl font-bold tracking-tight text-white">
-              ApexProno
+            <div className="inline-flex items-center gap-3">
+              <img
+                src={APEX_LOGO_DATA_URL}
+                alt="Logo ApexProno"
+                decoding="sync"
+                className="w-10 h-10 rounded-xl object-cover border border-white/10 shrink-0"
+              />
+              <span className="font-display text-3xl font-bold tracking-tight text-white">
+                Apex<span className="text-emerald-400">Prono</span>
+              </span>
             </div>
             <h1
               className="font-display text-3xl sm:text-4xl font-bold text-white leading-tight"

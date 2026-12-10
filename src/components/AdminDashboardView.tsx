@@ -12,10 +12,14 @@ import {
 } from 'firebase/firestore';
 import {
   Activity,
+  CheckCircle2,
   Crown,
   Download,
   Filter,
+  MessageSquare,
+  RotateCcw,
   Search,
+  Send,
   ShieldCheck,
   Sparkles,
   Users,
@@ -48,13 +52,28 @@ interface ActivityLogRecord {
   createdAtMs: number;
 }
 
+interface SupportMessageRecord {
+  id: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  subject: string;
+  message: string;
+  status: 'nouveau' | 'traite';
+  adminReply?: string;
+  replySenderName?: string;
+  repliedAtIso?: string;
+  createdAtIso: string;
+  createdAtMs: number;
+}
+
 interface AdminDashboardViewProps {
   currentUser: User | null;
   isAdmin: boolean;
   isOnline: boolean;
 }
 
-type AdminSubTab = 'logs' | 'users';
+type AdminSubTab = 'logs' | 'users' | 'messages';
 
 const ACTION_OPTIONS: { value: 'all' | ActivityAction; label: string }[] = [
   { value: 'all', label: 'Toutes les actions' },
@@ -105,26 +124,37 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [subTab, setSubTab] = useState<AdminSubTab>('logs');
   const [usersList, setUsersList] = useState<AdminUserRecord[]>([]);
   const [logsList, setLogsList] = useState<ActivityLogRecord[]>([]);
+  const [supportMessages, setSupportMessages] = useState<SupportMessageRecord[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [loadingLogs, setLoadingLogs] = useState(true);
+  const [loadingMessages, setLoadingMessages] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [logSearch, setLogSearch] = useState('');
   const [actionFilter, setActionFilter] = useState<'all' | ActivityAction>('all');
   const [userSearch, setUserSearch] = useState('');
+  const [messageSearch, setMessageSearch] = useState('');
+  const [messageStatusFilter, setMessageStatusFilter] = useState<'all' | 'nouveau' | 'traite'>('all');
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
+  const [updatingMessageId, setUpdatingMessageId] = useState<string | null>(null);
+  const [replyOpenId, setReplyOpenId] = useState<string | null>(null);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [sendingReplyId, setSendingReplyId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!currentUser || !currentUser.emailVerified || !isAdmin) {
       setUsersList([]);
       setLogsList([]);
+      setSupportMessages([]);
       setLoadingUsers(false);
       setLoadingLogs(false);
+      setLoadingMessages(false);
       return;
     }
 
     setLoadingUsers(true);
     setLoadingLogs(true);
+    setLoadingMessages(true);
     setErrorMsg(null);
 
     const usersQuery = query(collection(db, 'users'), limit(200));
@@ -217,9 +247,61 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       },
     );
 
+    const supportQuery = query(
+      collection(db, 'supportMessages'),
+      orderBy('createdAt', 'desc'),
+      limit(200),
+    );
+    const unsubMessages = onSnapshot(
+      supportQuery,
+      (snapshot) => {
+        const parsed: SupportMessageRecord[] = snapshot.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            const createdAtMs = d.createdAt?.toMillis ? d.createdAt.toMillis() : Date.now();
+            const createdAtIso = d.createdAt?.toDate
+              ? d.createdAt.toDate().toISOString()
+              : new Date().toISOString();
+            const repliedAtIso = d.repliedAt?.toDate
+              ? d.repliedAt.toDate().toISOString()
+              : undefined;
+            return {
+              id: docSnap.id,
+              userId: typeof d.userId === 'string' ? d.userId : '',
+              userEmail: typeof d.userEmail === 'string' ? d.userEmail : '',
+              userName: typeof d.userName === 'string' ? d.userName : 'Utilisateur',
+              subject: typeof d.subject === 'string' ? d.subject : '(Sans objet)',
+              message: typeof d.message === 'string' ? d.message : '',
+              status: (d.status === 'traite' ? 'traite' : 'nouveau') as 'nouveau' | 'traite',
+              adminReply: typeof d.adminReply === 'string' ? d.adminReply : undefined,
+              replySenderName:
+                typeof d.replySenderName === 'string' ? d.replySenderName : 'ApexProno Support',
+              repliedAtIso,
+              createdAtIso,
+              createdAtMs,
+            };
+          })
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        setSupportMessages(parsed);
+        setLoadingMessages(false);
+      },
+      (err) => {
+        setLoadingMessages(false);
+        setErrorMsg('Impossible de lire les messages Support (droits ou réseau).');
+        if (!isOfflineFirestoreError(err)) {
+          try {
+            handleFirestoreError(err, OperationType.LIST, 'supportMessages');
+          } catch {
+            // Non-fatal UI surface
+          }
+        }
+      },
+    );
+
     return () => {
       unsubUsers();
       unsubLogs();
+      unsubMessages();
     };
   }, [currentUser, isAdmin]);
 
@@ -264,6 +346,25 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         u.uid.toLowerCase().includes(q),
     );
   }, [usersList, userSearch]);
+
+  const unreadMessagesCount = useMemo(
+    () => supportMessages.filter((m) => m.status === 'nouveau').length,
+    [supportMessages],
+  );
+
+  const filteredMessages = useMemo(() => {
+    const q = messageSearch.trim().toLowerCase();
+    return supportMessages.filter((m) => {
+      if (messageStatusFilter !== 'all' && m.status !== messageStatusFilter) return false;
+      if (!q) return true;
+      return (
+        m.subject.toLowerCase().includes(q) ||
+        m.message.toLowerCase().includes(q) ||
+        m.userName.toLowerCase().includes(q) ||
+        m.userEmail.toLowerCase().includes(q)
+      );
+    });
+  }, [supportMessages, messageSearch, messageStatusFilter]);
 
   const handleExportCsv = () => {
     const headers = [
@@ -329,6 +430,76 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
   };
 
+  const handleToggleSupportStatus = async (msg: SupportMessageRecord) => {
+    if (!currentUser || !isAdmin || !isOnline) return;
+    const nextStatus: 'nouveau' | 'traite' = msg.status === 'nouveau' ? 'traite' : 'nouveau';
+    setUpdatingMessageId(msg.id);
+    setErrorMsg(null);
+    const msgPath = `supportMessages/${msg.id}`;
+    try {
+      await updateDoc(doc(db, 'supportMessages', msg.id), {
+        status: nextStatus,
+      });
+      logUserActivity({
+        user: currentUser,
+        action: 'admin_update',
+        label: `Support ${nextStatus === 'traite' ? 'traité' : 'rouvert'} · ${msg.subject}`,
+        details: `${msg.userEmail} · statut ${nextStatus}`,
+      });
+    } catch (err) {
+      setErrorMsg('Impossible de mettre à jour le statut de ce message support.');
+      if (!isOfflineFirestoreError(err)) {
+        try {
+          handleFirestoreError(err, OperationType.UPDATE, msgPath);
+        } catch {
+          // Non-fatal UI surface
+        }
+      }
+    } finally {
+      setUpdatingMessageId(null);
+    }
+  };
+
+  const handleSendSupportReply = async (msg: SupportMessageRecord) => {
+    if (!currentUser || !isAdmin || !isOnline) return;
+    const raw = (replyDrafts[msg.id] ?? msg.adminReply ?? '').trim().slice(0, 2000);
+    if (!raw) {
+      setErrorMsg('Veuillez saisir une réponse avant d’envoyer via ApexProno Support.');
+      return;
+    }
+
+    setSendingReplyId(msg.id);
+    setErrorMsg(null);
+    const msgPath = `supportMessages/${msg.id}`;
+    try {
+      await updateDoc(doc(db, 'supportMessages', msg.id), {
+        status: 'traite',
+        adminReply: raw,
+        replySenderName: 'ApexProno Support',
+        repliedAt: serverTimestamp(),
+      });
+      setReplyOpenId(null);
+      setReplyDrafts((prev) => ({ ...prev, [msg.id]: '' }));
+      logUserActivity({
+        user: currentUser,
+        action: 'admin_update',
+        label: `Réponse ApexProno Support · ${msg.subject}`,
+        details: `Réponse envoyée à ${msg.userName} via ApexProno Support`,
+      });
+    } catch (err) {
+      setErrorMsg('Impossible d’envoyer la réponse ApexProno Support.');
+      if (!isOfflineFirestoreError(err)) {
+        try {
+          handleFirestoreError(err, OperationType.UPDATE, msgPath);
+        } catch {
+          // Non-fatal UI surface
+        }
+      }
+    } finally {
+      setSendingReplyId(null);
+    }
+  };
+
   if (!isAdmin) {
     return (
       <section className="rounded-3xl bg-[#131a26] border border-white/10 p-6 sm:p-8 text-center space-y-3">
@@ -358,7 +529,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0b0f17] border border-white/10 self-start sm:self-auto shrink-0">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#0b0f17] border border-white/10 self-start sm:self-auto shrink-0">
           <button
             type="button"
             onClick={() => setSubTab('logs')}
@@ -380,6 +551,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             }`}
           >
             Utilisateurs ({usersList.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('messages')}
+            className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
+              subTab === 'messages'
+                ? 'bg-emerald-500 text-slate-950'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              Messages ({unreadMessagesCount > 0 ? `${unreadMessagesCount} nouveau${unreadMessagesCount > 1 ? 'x' : ''}` : supportMessages.length})
+            </span>
           </button>
         </div>
       </section>
@@ -639,6 +824,240 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           ? 'Désactiver Premium'
                           : 'Activer Premium'}
                     </button>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Tab 3: Messages Support */}
+      {subTab === 'messages' && (
+        <section className="rounded-3xl bg-[#131a26] border border-white/10 p-4 sm:p-6 space-y-4">
+          <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/25 px-4 py-3 flex items-start gap-2.5 text-xs text-emerald-100">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <span>
+              Sous-compte expéditeur actif : <strong className="text-white">ApexProno Support</strong>. Vos réponses sont publiées directement dans l’espace Support de l’utilisateur sans jamais exposer votre adresse e-mail personnelle.
+            </span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={messageSearch}
+                onChange={(e) => setMessageSearch(e.target.value)}
+                placeholder="Rechercher par objet, contenu ou utilisateur..."
+                className="w-full min-h-[42px] pl-9 pr-3.5 py-2 rounded-xl bg-[#0b0f17] border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0b0f17] border border-white/10 self-start sm:self-auto">
+              {(
+                [
+                  { id: 'all', label: `Tous (${supportMessages.length})` },
+                  { id: 'nouveau', label: `Nouveaux (${unreadMessagesCount})` },
+                  {
+                    id: 'traite',
+                    label: `Traités (${supportMessages.length - unreadMessagesCount})`,
+                  },
+                ] as { id: 'all' | 'nouveau' | 'traite'; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setMessageStatusFilter(opt.id)}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    messageStatusFilter === opt.id
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {loadingMessages ? (
+            <div className="space-y-2.5">
+              {[1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="h-28 rounded-2xl bg-[#0b0f17] border border-white/5 animate-pulse"
+                />
+              ))}
+            </div>
+          ) : filteredMessages.length === 0 ? (
+            <div className="rounded-2xl bg-[#0b0f17] border border-white/10 p-8 text-center text-xs text-slate-400">
+              Aucun message support enregistré pour ces critères.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredMessages.map((msg) => {
+                const isNew = msg.status === 'nouveau';
+                const isBusy = updatingMessageId === msg.id;
+                const isSendingReply = sendingReplyId === msg.id;
+                const isReplyOpen = replyOpenId === msg.id;
+                const draftVal = replyDrafts[msg.id] ?? msg.adminReply ?? '';
+
+                return (
+                  <article
+                    key={msg.id}
+                    className={`rounded-2xl bg-[#0b0f17] border p-4 sm:p-5 space-y-3 ${
+                      isNew ? 'border-amber-500/35' : 'border-white/10'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-lg border text-[11px] font-semibold ${
+                              isNew
+                                ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                                : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                            }`}
+                          >
+                            {isNew ? 'Nouveau' : 'Traité'}
+                          </span>
+                          <h3 className="text-sm font-semibold text-white">{msg.subject}</h3>
+                        </div>
+                        <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="text-slate-200 font-medium">{msg.userName}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-slate-500">ID #{msg.userId.slice(0, 8)}</span>
+                        </div>
+                      </div>
+
+                      <div className="font-mono text-[11px] text-slate-400 shrink-0 tabular-nums">
+                        {new Date(msg.createdAtIso).toLocaleString('fr-FR', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap border-t border-white/10 pt-3">
+                      {msg.message}
+                    </p>
+
+                    {msg.adminReply && !isReplyOpen && (
+                      <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-3 space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-emerald-300 inline-flex items-center gap-1">
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            <span>Répondu par {msg.replySenderName || 'ApexProno Support'}</span>
+                          </span>
+                          {msg.repliedAtIso && (
+                            <span className="font-mono text-slate-400 tabular-nums">
+                              {new Date(msg.repliedAtIso).toLocaleString('fr-FR', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-100 leading-relaxed whitespace-pre-wrap">
+                          {msg.adminReply}
+                        </p>
+                      </div>
+                    )}
+
+                    {isReplyOpen && (
+                      <div className="rounded-xl bg-[#131a26] border border-emerald-500/30 p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-emerald-300 inline-flex items-center gap-1.5">
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            <span>Expéditeur : ApexProno Support</span>
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                            {draftVal.length}/2000
+                          </span>
+                        </div>
+                        <textarea
+                          rows={3}
+                          maxLength={2000}
+                          value={draftVal}
+                          onChange={(e) =>
+                            setReplyDrafts((prev) => ({ ...prev, [msg.id]: e.target.value }))
+                          }
+                          placeholder={`Rédigez la réponse de ApexProno Support pour ${msg.userName}...`}
+                          className="w-full px-3 py-2 rounded-xl bg-[#0b0f17] border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 resize-y"
+                        />
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setReplyOpenId(null)}
+                            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-300 hover:text-white transition-colors"
+                          >
+                            Annuler
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!isOnline || isSendingReply}
+                            onClick={() => handleSendSupportReply(msg)}
+                            className="min-h-[40px] px-4 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-semibold hover:bg-emerald-400 disabled:opacity-50 transition-colors inline-flex items-center gap-1.5"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>
+                              {isSendingReply
+                                ? 'Envoi...'
+                                : 'Envoyer en tant que ApexProno Support'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplyOpenId(isReplyOpen ? null : msg.id);
+                          if (!isReplyOpen && msg.adminReply && replyDrafts[msg.id] === undefined) {
+                            setReplyDrafts((prev) => ({ ...prev, [msg.id]: msg.adminReply || '' }));
+                          }
+                        }}
+                        className="min-h-[42px] px-4 py-2 rounded-xl bg-white/5 border border-white/15 text-slate-100 text-xs font-semibold hover:bg-white/10 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>
+                          {msg.adminReply
+                            ? 'Modifier la réponse (ApexProno Support)'
+                            : 'Répondre (ApexProno Support)'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!isOnline || isBusy}
+                        onClick={() => handleToggleSupportStatus(msg)}
+                        className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50 ${
+                          isNew
+                            ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                            : 'bg-white/5 border border-white/15 text-slate-200 hover:bg-white/10'
+                        }`}
+                      >
+                        {isNew ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>
+                          {isBusy
+                            ? 'Mise à jour...'
+                            : isNew
+                              ? 'Marquer traité'
+                              : 'Rouvrir'}
+                        </span>
+                      </button>
+                    </div>
                   </article>
                 );
               })}

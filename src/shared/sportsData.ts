@@ -11,6 +11,7 @@ export interface SaasQuotaStatus {
   usedToday: number;
   remainingToday: number | null;
   resetDateParis: string;
+  unlockedMatchIds?: string[];
 }
 
 export type MatchPriorityTier = 'priority_safe' | 'high_edge' | 'standard';
@@ -548,3 +549,74 @@ export const INITIAL_MATCHES: SportsMatch[] = [
     },
   },
 ];
+
+export interface RealtimeMatchPatch {
+  id: string;
+  status: 'live' | 'upcoming' | 'finished';
+  homeScore: number;
+  awayScore: number;
+  minuteOrTime: string;
+}
+
+export interface RealtimeAlertEvent {
+  id: string;
+  matchId: string;
+  league: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeShort: string;
+  awayShort: string;
+  homeScore: number;
+  awayScore: number;
+  minuteOrTime: string;
+  status: 'live' | 'upcoming' | 'finished';
+  category: 'goal' | 'momentum' | 'odds_shift' | 'ai_signal';
+  triggerType: 'goal' | 'momentum' | 'odds_shift' | 'final_whistle' | 'kickoff';
+  title: string;
+  body: string;
+  isMajor: boolean;
+  createdAt: string;
+  matchPatch: RealtimeMatchPatch;
+}
+
+export function evaluatePickOutcome(
+  market: string,
+  match: SportsMatch,
+): 'won' | 'lost' | null {
+  if (match.status !== 'finished') return null;
+  const home = Number(match.homeScore ?? 0);
+  const away = Number(match.awayScore ?? 0);
+  const m = String(market || '').toLowerCase().trim();
+
+  if (m.includes('double chance') || m.includes('1x') || m.includes('x2') || m.includes('12')) {
+    if (m.includes('1x')) return home >= away ? 'won' : 'lost';
+    if (m.includes('x2')) return away >= home ? 'won' : 'lost';
+    if (m.includes('12')) return home !== away ? 'won' : 'lost';
+  }
+  if (m.includes('victoire domicile') || m === 'home_win' || m.includes('(1)')) {
+    return home > away ? 'won' : 'lost';
+  }
+  if (m.includes('victoire extérieur') || m.includes('victoire exterieur') || m === 'away_win' || m.includes('(2)')) {
+    return away > home ? 'won' : 'lost';
+  }
+  if (m.includes('match nul') || m === 'draw' || m.includes('(x)')) {
+    return home === away ? 'won' : 'lost';
+  }
+  if (m.includes('plus de 2,5') || m.includes('over 2.5') || m === 'over_2_5') {
+    return home + away >= 3 ? 'won' : 'lost';
+  }
+  if (m.includes('moins de 2,5') || m.includes('under 2.5')) {
+    return home + away <= 2 ? 'won' : 'lost';
+  }
+  if (m.includes('moins de 3,5') || m.includes('under 3.5')) {
+    return home + away <= 3 ? 'won' : 'lost';
+  }
+  if (m.includes('deux équipes marquent') || m.includes('deux equipes marquent') || m === 'btts_yes') {
+    return home >= 1 && away >= 1 ? 'won' : 'lost';
+  }
+  if (m.includes('handicap domicile') || m === 'handicap_home') {
+    return home - away >= 2 ? 'won' : 'lost';
+  }
+  return null;
+}
+
