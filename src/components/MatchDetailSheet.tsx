@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Shield,
   ShieldCheck,
+  Target,
   TrendingUp,
   Users,
   WifiOff,
@@ -23,6 +24,7 @@ import {
   FREE_DAILY_AI_LIMIT,
   MARKET_LABELS_FR,
   computeMatchSafetyProfile,
+  computePoissonExactScores,
   type AppLanguage,
   type DeepAnalysisResult,
   type DecisionEvaluation,
@@ -461,6 +463,7 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
   if (!match) return null;
 
   const safety = computeMatchSafetyProfile(match);
+  const poissonScores = computePoissonExactScores(match, 3);
   const liveHomeScore =
     matchDetails?.liveHomeScore !== undefined ? matchDetails.liveHomeScore : match.homeScore;
   const liveAwayScore =
@@ -811,6 +814,55 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                     Appuyez sur « Évaluer avec l’IA » pour croiser les xG, la forme récente et les
                     cotes en direct avec votre profil{' '}
                     <strong className="text-slate-200">{prefs.riskProfile}</strong>.
+                  </div>
+                )}
+
+                {match.sport === 'football' && (
+                  <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
+                        <Target className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span>Scores exacts probables (Modèle Poisson)</span>
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                        xG attendus : {poissonScores.expectedHomeGoals.toFixed(2)} –{' '}
+                        {poissonScores.expectedAwayGoals.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {poissonScores.exactScores.map((sc, idx) => (
+                        <button
+                          key={`poisson_${sc.score}`}
+                          type="button"
+                          onClick={() => {
+                            onSavePick(
+                              match,
+                              `Score exact ${sc.score}`,
+                              sc.impliedFairOdds,
+                              Math.max(5, Math.round(prefs.bankroll * 0.01)),
+                              Math.round(sc.probabilityPct),
+                            );
+                            setSavedFeedback(true);
+                            setTimeout(() => setSavedFeedback(false), 1800);
+                          }}
+                          className={`min-h-[58px] rounded-xl px-2.5 py-2 border text-center space-y-0.5 transition-colors hover:border-emerald-400/60 ${
+                            idx === 0
+                              ? 'bg-emerald-500/10 border-emerald-500/35'
+                              : 'bg-[#131a26] border-white/10'
+                          }`}
+                        >
+                          <div className="font-display text-xl font-bold text-white tabular-nums leading-tight">
+                            {sc.score}
+                          </div>
+                          <div className="font-mono text-[11px] text-emerald-400 font-semibold tabular-nums">
+                            {sc.probabilityPct}% · ~{sc.impliedFairOdds.toFixed(2)}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-snug">
+                      Touchez un score pour l’ajouter à vos pronostics suivis (estimation statistique, sans garantie).
+                    </p>
                   </div>
                 )}
               </>

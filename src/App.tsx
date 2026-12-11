@@ -75,7 +75,8 @@ import { StartupSplash } from './components/StartupSplash';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { logUserActivity } from './services/activityLogger';
 import { APEX_LOGO_DATA_URL } from './assets/apexLogoInline';
-import { Lock } from 'lucide-react';
+import { Lock, TrendingUp } from 'lucide-react';
+import { MarketMovementsModal } from './components/MarketMovementsModal';
 
 type TabKey = 'pronostics' | 'analyses' | 'alertes' | 'profil' | 'admin';
 
@@ -160,6 +161,8 @@ export default function App() {
   const [isRefreshingMatches, setIsRefreshingMatches] = useState(false);
 
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [externalSelectedMatch, setExternalSelectedMatch] = useState<SportsMatch | null>(null);
+  const [showMarketMovements, setShowMarketMovements] = useState(false);
 
   const [evaluations, setEvaluations] = useState<Record<string, DecisionEvaluation>>(() =>
     offlineCache.getEvaluations(),
@@ -1006,7 +1009,10 @@ export default function App() {
   }, [refreshSaasQuota]);
 
   const handleOpenMatch = useCallback(
-    (matchId: string) => {
+    (matchId: string, fallbackMatch?: SportsMatch) => {
+      if (fallbackMatch) {
+        setExternalSelectedMatch(fallbackMatch);
+      }
       if (prefs.subscriptionTier === 'premium') {
         setSelectedMatchId(matchId);
         return;
@@ -1824,9 +1830,17 @@ export default function App() {
   const liveTickerIsLive = liveTickerMatches.length > 0;
 
   const selectedMatch = useMemo(
-    () => matches.find((m) => m.id === selectedMatchId) || null,
-    [matches, selectedMatchId],
+    () =>
+      matches.find((m) => m.id === selectedMatchId) ||
+      (externalSelectedMatch?.id === selectedMatchId ? externalSelectedMatch : null),
+    [matches, selectedMatchId, externalSelectedMatch],
   );
+
+  const isMarketMovementsLocked =
+    prefs.subscriptionTier !== 'premium' &&
+    (quotaExceeded ||
+      unlockedMatchIds.length >= FREE_DAILY_AI_LIMIT ||
+      (saasQuota.dailyLimit != null && saasQuota.usedToday >= saasQuota.dailyLimit));
 
   const renderMatchCard = (match: SportsMatch) => {
     const evalItem = evaluations[match.id];
@@ -2472,22 +2486,41 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Section 3: Uniquement Priorité Gains Sûrs et Fortes Analyses */}
-              <div className="w-full sm:w-auto max-w-full min-w-0 grid grid-cols-2 sm:inline-grid gap-1.5 p-1 bg-[#131a26] border border-white/10 rounded-xl">
-                {TIER_FILTERS.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setTierFilter(f.id)}
-                    className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap truncate ${
-                      tierFilter === f.id
-                        ? 'bg-emerald-500 text-slate-950 font-semibold'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
+              {/* Section 3: Priorité Gains Sûrs, Fortes Analyses & Mouvements de Cotes */}
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                <div className="w-full sm:w-auto max-w-full min-w-0 grid grid-cols-2 sm:inline-grid gap-1.5 p-1 bg-[#131a26] border border-white/10 rounded-xl">
+                  {TIER_FILTERS.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setTierFilter(f.id)}
+                      className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap truncate ${
+                        tierFilter === f.id
+                          ? 'bg-emerald-500 text-slate-950 font-semibold'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowMarketMovements(true)}
+                  className={`min-h-[44px] px-4 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                    isMarketMovementsLocked
+                      ? 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25'
+                      : 'bg-[#131a26] border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/15'
+                  }`}
+                >
+                  {isMarketMovementsLocked ? (
+                    <Lock className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
+                  )}
+                  <span>Mouvements de Cotes · Top 5</span>
+                </button>
               </div>
             </div>
 
@@ -2678,6 +2711,7 @@ export default function App() {
         match={selectedMatch}
         onClose={() => {
           setSelectedMatchId(null);
+          setExternalSelectedMatch(null);
           setApiError(null);
         }}
         evaluation={selectedMatch ? evaluations[selectedMatch.id] : undefined}
@@ -2701,8 +2735,21 @@ export default function App() {
         onToggleAlert={handleToggleAlert}
         onOpenPremium={() => {
           setSelectedMatchId(null);
+          setExternalSelectedMatch(null);
           setActiveTab('analyses');
         }}
+      />
+
+      <MarketMovementsModal
+        isOpen={showMarketMovements}
+        onClose={() => setShowMarketMovements(false)}
+        isPremium={prefs.subscriptionTier === 'premium'}
+        isQuotaExhausted={isMarketMovementsLocked}
+        saasQuota={saasQuota}
+        unlockedMatchIds={unlockedMatchIds}
+        isOnline={isOnline}
+        onSelectMatch={(m) => handleOpenMatch(m.id, m)}
+        onOpenPremium={() => setActiveTab('analyses')}
       />
     </div>
   );

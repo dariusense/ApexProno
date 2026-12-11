@@ -184,6 +184,42 @@ export interface SportsMatch {
   };
 }
 
+export interface OddsMovementItem {
+  market: string;
+  openOdds: number;
+  closeOdds: number;
+  deltaPct: number;
+  openImpliedProb: number;
+  closeImpliedProb: number;
+}
+
+export interface ExactScoreProb {
+  score: string;
+  homeGoals: number;
+  awayGoals: number;
+  probabilityPct: number;
+  impliedFairOdds: number;
+}
+
+export interface MarketMovementMatch {
+  match: SportsMatch;
+  provider: string;
+  maxAbsDeltaPct: number;
+  primaryShift: OddsMovementItem;
+  shifts: OddsMovementItem[];
+  exactScores: ExactScoreProb[];
+  expectedHomeGoals: number;
+  expectedAwayGoals: number;
+  expectedTotalGoals: number;
+}
+
+export interface MarketMovementsResponse {
+  movements: MarketMovementMatch[];
+  serverTime: string;
+  parisDate: string;
+  cached?: boolean;
+}
+
 export interface MatchesFeedResponse {
   matches: SportsMatch[];
   serverTime: string;
@@ -617,6 +653,91 @@ export function evaluatePickOutcome(
   if (m.includes('handicap domicile') || m === 'handicap_home') {
     return home - away >= 2 ? 'won' : 'lost';
   }
+  const exactMatch = m.match(/score exact\s*(\d+)\s*[-:]\s*(\d+)/i);
+  if (exactMatch) {
+    return home === Number(exactMatch[1]) && away === Number(exactMatch[2]) ? 'won' : 'lost';
+  }
   return null;
+}
+
+function factorial(n: number): number {
+  let res = 1;
+  for (let i = 2; i <= n; i += 1) res *= i;
+  return res;
+}
+
+function poissonPmf(lambda: number, k: number): number {
+  if (lambda <= 0) return k === 0 ? 1 : 0;
+  return (Math.exp(-lambda) * Math.pow(lambda, k)) / factorial(k);
+}
+
+export function computePoissonExactScores(
+  match: SportsMatch,
+  topN = 3,
+): {
+  exactScores: ExactScoreProb[];
+  expectedHomeGoals: number;
+  expectedAwayGoals: number;
+  expectedTotalGoals: number;
+} {
+  // 1. Estimate total expected goals from bookmaker Over/Under line & price blended with xG
+  const lineMatch = String(match.odds?.overLine || '').match(/(\d+(?:[.,]\d+)?)/);
+  const rawLine = lineMatch ? parseFloat(lineMatch[1].replace(',', '.')) : 2.5;
+  const line = Number.isFinite(rawLine) && rawLine >= 1.5 && rawLine <= 5.5 ? rawLine : 2.5;
+  const overOdds = Math.max(1.25, Math.min(3.5, Number(match.odds?.overOdds) || 1.88));
+  const impliedOver = 1 / overOdds;
+  // Center ~2.6 goals when Over 2.5 is ~1.88; adjust cleanly with line and over odds
+  const marketTotal = Math.max(1.45, Math.min(4.2, line + (impliedOver - 0.53) * 1.45));
+  const rawXgTotal = (Number(match.stats?.xgHome) || 0) + (Number(match.stats?.xgAway) || 0);
+  const blendedTotal =
+    rawXgTotal >= 1.0 && rawXgTotal <= 5.5
+      ? Number((marketTotal * 0.65 + rawXgTotal * 0.35).toFixed(2))
+      : Number(marketTotal.toFixed(2));
+
+  // 2. Derive relative home/away strength from implied odds (or baseline probabilities)
+  const hOdds = Math.max(1.03, Number(match.odds?.home) || 2.1);
+  const aOdds = Math.max(1.03, Number(match.odds?.away) || 3.2);
+  const dOdds = match.odds?.draw ? Math.max(1.5, Number(match.odds.draw)) : 3.4;
+  const invH = 1 / hOdds;
+  const invA = 1 / aOdds;
+  const invD = 1 / dOdds;
+  const invSum = invH + invA + invD || 1;
+  const pH = invH / invSum;
+  const pA = invA / invSum;
+  const pD = invD / invSum;
+
+  const homeShareRaw = (pH + 0.45 * pD) / Math.max(0.05, pH + pA + 0.9 * pD);
+  const homeShare = Math.max(0.18, Math.min(0.82, homeShareRaw));
+
+  const minGoalsFloor = match.status === 'live' ? match.homeScore : 0;
+  const minAwayFloor = match.status === 'live' ? match.awayScore : 0;
+
+  const lambdaHome = Math.max(0.32, Number((blendedTotal * homeShare).toFixed(2)));
+  const lambdaAway = Math.max(0.28, Number((blendedTotal * (1 - homeShare)).toFixed(2)));
+
+  const grid: ExactScoreProb[] = [];
+  for (let h = minGoalsFloor; h <= 5; h += 1) {
+    for (let a = minAwayFloor; a <= 5; a += 1) {
+      const prob = poissonPmf(lambdaHome, h) * poissonPmf(lambdaAway, a);
+      const probabilityPct = Number((prob * 100).toFixed(1));
+      if (probabilityPct <= 0) continue;
+      grid.push({
+        score: `${h}-${a}`,
+        homeGoals: h,
+        awayGoals: a,
+        probabilityPct,
+        impliedFairOdds: Number(Math.max(2.1, 100 / Math.max(0.5, probabilityPct)).toFixed(2)),
+      });
+    }
+  }
+
+  grid.sort((x, y) => y.probabilityPct - x.probabilityPct);
+
+  return {
+    exactScores: grid.slice(0, Math.max(1, topN)),
+    expectedHomeGoals: lambdaHome,
+    expectedAwayGoals: lambdaAway,
+    expectedTotalGoals: Number((lambdaHome + lambdaAway).toFixed(2)),
+  };
 }
 

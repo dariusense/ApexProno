@@ -10,14 +10,17 @@ import {
   FREE_DAILY_AI_LIMIT,
   MARKET_LABELS_FR,
   computeMatchSafetyProfile,
+  computePoissonExactScores,
   type DeepAnalysisResult,
   type DecisionEvaluation,
   type GroundingSource,
   type H2HMeeting,
+  type MarketMovementMatch,
   type MatchCategory,
   type MatchComparisonStat,
   type MatchDetailsPayload,
   type MatchKeyEvent,
+  type OddsMovementItem,
   type RealtimeAlertEvent,
   type RealtimeMatchPatch,
   type RecentTeamMatch,
@@ -1674,6 +1677,97 @@ let cachedLiveFeed: {
   serverTime: string;
 } | null = null;
 
+let cachedMarketMovements: MarketMovementMatch[] = [];
+
+function extractCompMarketMovement(
+  comp: Record<string, unknown>,
+  mapped: SportsMatch,
+): MarketMovementMatch | null {
+  if (mapped.sport !== 'football' || mapped.status === 'finished') return null;
+  const oddsList = Array.isArray(comp.odds) ? (comp.odds as Record<string, unknown>[]) : [];
+  const primary = oddsList[0];
+  if (!primary) return null;
+
+  const providerObj = (primary.provider || {}) as Record<string, unknown>;
+  const provider =
+    typeof providerObj.name === 'string' && providerObj.name.trim()
+      ? providerObj.name.trim()
+      : 'DraftKings';
+
+  const shifts: OddsMovementItem[] = [];
+  const checkNode = (marketLabel: string, node: unknown) => {
+    if (!node || typeof node !== 'object') return;
+    const rec = node as Record<string, unknown>;
+    const openObj = (rec.open || {}) as Record<string, unknown>;
+    const closeObj = (rec.close || {}) as Record<string, unknown>;
+    const openLine = typeof openObj.line === 'string' ? openObj.line.trim() : '';
+    const closeLine = typeof closeObj.line === 'string' ? closeObj.line.trim() : '';
+    // Strictly compare same-line odds so line changes aren't misrepresented as pure price drops
+    if (openLine !== closeLine) return;
+
+    const openOdds = americanToDecimal(openObj.odds);
+    const closeOdds = americanToDecimal(closeObj.odds);
+    if (!openOdds || !closeOdds || openOdds === closeOdds) return;
+
+    const deltaPct = Number((((closeOdds - openOdds) / openOdds) * 100).toFixed(1));
+    shifts.push({
+      market: marketLabel,
+      openOdds,
+      closeOdds,
+      deltaPct,
+      openImpliedProb: Number((100 / openOdds).toFixed(1)),
+      closeImpliedProb: Number((100 / closeOdds).toFixed(1)),
+    });
+  };
+
+  const moneyline = (primary.moneyline || {}) as Record<string, unknown>;
+  checkNode(`Victoire ${mapped.homeShort} (1)`, moneyline.home);
+  checkNode(`Victoire ${mapped.awayShort} (2)`, moneyline.away);
+  checkNode('Match Nul (X)', moneyline.draw);
+
+  const total = (primary.total || {}) as Record<string, unknown>;
+  const overCloseLine = String(
+    ((total.over as Record<string, unknown> | undefined)?.close as Record<string, unknown> | undefined)
+      ?.line || '',
+  ).replace(/^o/i, '');
+  const underCloseLine = String(
+    ((total.under as Record<string, unknown> | undefined)?.close as Record<string, unknown> | undefined)
+      ?.line || '',
+  ).replace(/^u/i, '');
+  if (overCloseLine) checkNode(`Plus de ${overCloseLine} buts`, total.over);
+  if (underCloseLine) checkNode(`Moins de ${underCloseLine} buts`, total.under);
+
+  const spread = (primary.pointSpread || {}) as Record<string, unknown>;
+  const spreadHomeLine = String(
+    ((spread.home as Record<string, unknown> | undefined)?.close as Record<string, unknown> | undefined)
+      ?.line || '',
+  );
+  const spreadAwayLine = String(
+    ((spread.away as Record<string, unknown> | undefined)?.close as Record<string, unknown> | undefined)
+      ?.line || '',
+  );
+  if (spreadHomeLine) checkNode(`Handicap ${mapped.homeShort} (${spreadHomeLine})`, spread.home);
+  if (spreadAwayLine) checkNode(`Handicap ${mapped.awayShort} (${spreadAwayLine})`, spread.away);
+
+  if (shifts.length === 0) return null;
+  shifts.sort((a, b) => Math.abs(b.deltaPct) - Math.abs(a.deltaPct));
+  const maxAbsDeltaPct = Math.abs(shifts[0].deltaPct);
+  if (maxAbsDeltaPct < 3) return null;
+
+  const poisson = computePoissonExactScores(mapped, 3);
+  return {
+    match: mapped,
+    provider,
+    maxAbsDeltaPct,
+    primaryShift: shifts[0],
+    shifts: shifts.slice(0, 4),
+    exactScores: poisson.exactScores,
+    expectedHomeGoals: poisson.expectedHomeGoals,
+    expectedAwayGoals: poisson.expectedAwayGoals,
+    expectedTotalGoals: poisson.expectedTotalGoals,
+  };
+}
+
 let inflightLiveFetch: Promise<{
   matches: SportsMatch[];
   sources: GroundingSource[];
@@ -1756,6 +1850,19 @@ async function fetchRealTimeMatchesFromSportsFeed(forceRefresh = false): Promise
       }
     };
 
+    const movementByPairKey = new Map<string, MarketMovementMatch>();
+    const registerMovement = (comp: Record<string, unknown>, mapped: SportsMatch | null) => {
+      if (!mapped) return;
+      if (isLowAnalyzabilityFixture(mapped.homeTeam, mapped.awayTeam, mapped.league)) return;
+      const mv = extractCompMarketMovement(comp, mapped);
+      if (!mv) return;
+      const key = buildMatchDedupKey(mapped);
+      const prev = movementByPairKey.get(key);
+      if (!prev || mv.maxAbsDeltaPct > prev.maxAbsDeltaPct) {
+        movementByPairKey.set(key, mv);
+      }
+    };
+
     for (const r of espnResults) {
       if (r.status !== 'fulfilled') continue;
       const { cfg, events } = r.value;
@@ -1778,7 +1885,10 @@ async function fetchRealTimeMatchesFromSportsFeed(forceRefresh = false): Promise
                 tomorrow.isoDate,
                 evName,
               );
-              if (mapped) registerMatch(mapped);
+              if (mapped) {
+                registerMatch(mapped);
+                registerMovement(comp, mapped);
+              }
             }
           }
           continue;
@@ -1796,9 +1906,25 @@ async function fetchRealTimeMatchesFromSportsFeed(forceRefresh = false): Promise
             today.isoDate,
             tomorrow.isoDate,
           );
-          if (mapped) registerMatch(mapped);
+          if (mapped) {
+            registerMatch(mapped);
+            registerMovement(comps[0], mapped);
+          }
         }
       }
+    }
+
+    const sortedMovements = Array.from(movementByPairKey.values())
+      .filter((item) => item.match.matchDate >= today.isoDate)
+      .sort((a, b) => {
+        const aToday = a.match.matchDate === today.isoDate ? 1 : 0;
+        const bToday = b.match.matchDate === today.isoDate ? 1 : 0;
+        if (aToday !== bToday) return bToday - aToday;
+        return b.maxAbsDeltaPct - a.maxAbsDeltaPct;
+      })
+      .slice(0, 10);
+    if (sortedMovements.length > 0) {
+      cachedMarketMovements = sortedMovements;
     }
 
     // Merge real-time live matches from 365Scores & LiveScore worldwide feeds
@@ -3690,6 +3816,37 @@ app.post('/api/matches/refresh', async (_req, res) => {
     return res.json(data);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erreur lors de l’actualisation.';
+    return res.status(502).json({ error: message });
+  }
+});
+
+app.get('/api/market-movements', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  try {
+    const force = req.query.force === '1' || req.query.force === 'true';
+    const feed = await fetchRealTimeMatchesFromSportsFeed(force);
+    const movements = cachedMarketMovements.slice(0, 5).map((item) => {
+      const liveMatch = feed.matches.find((m) => m.id === item.match.id);
+      const effectiveMatch = liveMatch || item.match;
+      const poisson = computePoissonExactScores(effectiveMatch, 3);
+      return {
+        ...item,
+        match: effectiveMatch,
+        exactScores: poisson.exactScores,
+        expectedHomeGoals: poisson.expectedHomeGoals,
+        expectedAwayGoals: poisson.expectedAwayGoals,
+        expectedTotalGoals: poisson.expectedTotalGoals,
+      };
+    });
+    return res.json({
+      movements,
+      serverTime: feed.serverTime,
+      parisDate: feed.parisDate,
+      cached: feed.cached,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Erreur lors du chargement des mouvements de cotes.';
     return res.status(502).json({ error: message });
   }
 });
