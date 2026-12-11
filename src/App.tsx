@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { signInWithPopup, signOut, onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocFromCache,
@@ -25,7 +24,6 @@ import {
   Flame,
   Globe,
   Radio,
-  RefreshCw,
   Shield,
   ShieldCheck,
   Star,
@@ -69,7 +67,7 @@ import { useRealtimeAlerts } from './hooks/useRealtimeAlerts';
 import { usePWAUpdate } from './hooks/usePWAUpdate';
 import { MatchDetailSheet } from './components/MatchDetailSheet';
 import { PremiumExpertView } from './components/PremiumExpertView';
-import { AlertsCenterView } from './components/AlertsCenterView';
+import { NotificationDropdown } from './components/NotificationDropdown';
 import { ProfileAndOfflineView } from './components/ProfileAndOfflineView';
 import { StartupSplash } from './components/StartupSplash';
 import { AdminDashboardView } from './components/AdminDashboardView';
@@ -78,7 +76,7 @@ import { APEX_LOGO_DATA_URL } from './assets/apexLogoInline';
 import { Lock, TrendingUp } from 'lucide-react';
 import { MarketMovementsModal } from './components/MarketMovementsModal';
 
-type TabKey = 'pronostics' | 'analyses' | 'alertes' | 'profil' | 'admin';
+type TabKey = 'pronostics' | 'analyses' | 'profil' | 'admin';
 
 const TIER_FILTERS: { id: 'priority_safe' | 'high_prob'; label: string }[] = [
   { id: 'priority_safe', label: 'Priorité Gains Sûrs' },
@@ -265,18 +263,43 @@ export default function App() {
     offlineCache.saveLanguage(nextLang);
   }, []);
 
-  const { isOnline, manualOfflineMode, setManualOfflineMode } = useOnlineStatus();
-  const { needRefresh, isUpdating, checkAndForceUpdate } = usePWAUpdate();
+  const { isOnline } = useOnlineStatus();
+  usePWAUpdate();
   const {
     permission,
     alerts: notifications,
-    unreadCount,
     latestToast,
     dismissToast,
     requestPushPermission,
     dispatchAlert,
     markAllRead,
+    clearAlertsForMatch,
+    pruneUnsubscribedAlerts,
   } = usePushAlerts(prefs.pushAlertsEnabled);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+
+  const enabledAlertMatchIds = useMemo(
+    () =>
+      new Set(
+        Object.values(alertSubs)
+          .filter((s) => Boolean(s?.enabled))
+          .map((s) => s.matchId),
+      ),
+    [alertSubs],
+  );
+  const enabledAlertCount = enabledAlertMatchIds.size;
+  const subscribedNotifications = useMemo(
+    () => notifications.filter((n) => enabledAlertMatchIds.has(n.matchId)),
+    [notifications, enabledAlertMatchIds],
+  );
+  const subscribedUnreadCount = useMemo(
+    () => subscribedNotifications.filter((n) => !n.read).length,
+    [subscribedNotifications],
+  );
+
+  useEffect(() => {
+    pruneUnsubscribedAlerts(enabledAlertMatchIds);
+  }, [enabledAlertMatchIds, pruneUnsubscribedAlerts]);
 
   const prevMatchesMapRef = useRef<Record<string, SportsMatch>>({});
   const matchesCountRef = useRef(matches.length);
@@ -295,14 +318,8 @@ export default function App() {
   const flushMatchesTimerRef = useRef<number | null>(null);
   const alertSubsRef = useRef(alertSubs);
   alertSubsRef.current = alertSubs;
-  const pushEnabledRef = useRef(prefs.pushAlertsEnabled);
-  pushEnabledRef.current = prefs.pushAlertsEnabled;
-  const prefsRef = useRef(prefs);
-  prefsRef.current = prefs;
   const followedMatchIdsRef = useRef(followedMatchIds);
   followedMatchIdsRef.current = followedMatchIds;
-  const matchesIdsSetRef = useRef<Set<string>>(new Set(matches.map((m) => m.id)));
-  matchesIdsSetRef.current = new Set(matches.map((m) => m.id));
 
   const handleRealtimeMatchPatch = useCallback((patch: RealtimeMatchPatch) => {
     const existingPrev = prevMatchesMapRef.current[patch.id];
@@ -346,20 +363,9 @@ export default function App() {
   const handleRealtimeAlertEvent = useCallback(
     (event: RealtimeAlertEvent) => {
       const sub = alertSubsRef.current[event.matchId];
-      if (sub && !sub.enabled) return;
-
-      if (sub?.enabled) {
-        if (event.triggerType !== 'kickoff' && !sub.triggers.includes(event.triggerType)) {
-          return;
-        }
-      } else {
-        if (!pushEnabledRef.current) return;
-        const isFollowed = followedMatchIdsRef.current.includes(event.matchId);
-        const isVisibleOnFeed = matchesIdsSetRef.current.has(event.matchId);
-        const isFavLeague = prefsRef.current.favoriteLeagues.includes(event.league);
-        if (!isFollowed && !isVisibleOnFeed && !isFavLeague && !event.isMajor) {
-          return;
-        }
+      if (!sub?.enabled) return;
+      if (event.triggerType !== 'kickoff' && !sub.triggers.includes(event.triggerType)) {
+        return;
       }
 
       void dispatchAlert({
@@ -842,27 +848,26 @@ export default function App() {
           const nextDate = data.parisDate || '';
           const serverTime = data.serverTime || new Date().toISOString();
 
-          // Fallback diffing against poll snapshot (deduplicated with real-time WS/SSE stream)
+          // Fallback diffing against poll snapshot strictly for notification-enabled matches
           const prevMap = prevMatchesMapRef.current;
           const prevCount = Object.keys(prevMap).length;
-          if (prevCount > 0 && pushEnabledRef.current) {
+          if (prevCount > 0) {
             let sentCount = 0;
             for (const m of footballOnly) {
-              if (sentCount >= 2) break;
+              if (sentCount >= 4) break;
               const prev = prevMap[m.id];
               if (!prev) continue;
               const sub = alertSubsRef.current[m.id];
-              if (sub && !sub.enabled) continue;
-              const isSubscribed = Boolean(sub?.enabled);
+              if (!sub?.enabled) continue;
 
               const scoreChanged =
                 (m.homeScore > prev.homeScore || m.awayScore > prev.awayScore) &&
-                (!isSubscribed || sub.triggers.includes('goal'));
+                sub.triggers.includes('goal');
               const kickedOff = prev.status === 'upcoming' && m.status === 'live';
               const finished =
                 prev.status === 'live' &&
                 m.status === 'finished' &&
-                (!isSubscribed || sub.triggers.includes('final_whistle'));
+                sub.triggers.includes('final_whistle');
 
               if (scoreChanged) {
                 sentCount += 1;
@@ -1520,34 +1525,17 @@ export default function App() {
     }
   }, [matches, picks]);
 
-  const handleDeletePick = async (pickId: string) => {
-    const next = picks.filter((p) => p.id !== pickId);
-    setPicks(next);
-    offlineCache.savePicks(next);
-
-    if (user && user.emailVerified && profileReady && isOnline) {
-      const safePickId = sanitizeFirestoreId(pickId, 96);
-      const pickPath = `users/${user.uid}/picks/${safePickId}`;
-      try {
-        await deleteDoc(doc(db, 'users', user.uid, 'picks', safePickId));
-      } catch (err) {
-        if (!isOfflineFirestoreError(err)) {
-          try {
-            handleFirestoreError(err, OperationType.DELETE, pickPath);
-          } catch {
-            // Non-fatal UI surface
-          }
-        }
-      }
-    }
-  };
-
   const handleToggleAlert = async (match: SportsMatch) => {
     const existing = alertSubs[match.id];
     const nextEnabled = !existing?.enabled;
     const rawTriggers = existing?.triggers?.length
       ? existing.triggers
-      : (['goal', 'momentum'] as ('goal' | 'momentum' | 'odds_shift' | 'final_whistle')[]);
+      : (['goal', 'momentum', 'final_whistle'] as (
+          | 'goal'
+          | 'momentum'
+          | 'odds_shift'
+          | 'final_whistle'
+        )[]);
     const triggers = rawTriggers.filter((tr) => VALID_ALERT_TRIGGERS.has(tr)).slice(0, 6);
     if (triggers.length === 0) triggers.push('goal');
 
@@ -1573,13 +1561,18 @@ export default function App() {
     });
 
     if (nextEnabled) {
+      if (!prefs.pushAlertsEnabled) {
+        void handleUpdatePrefs({ pushAlertsEnabled: true });
+      }
       await requestPushPermission();
       await dispatchAlert({
         matchId: match.id,
-        title: `Alerte activée · ${match.homeShort} vs ${match.awayShort}`,
-        body: `Suivi en direct activé (${triggers.join(', ')}).`,
+        title: `Notification activée · ${match.homeShort} vs ${match.awayShort}`,
+        body: `Score et alertes temps réel suivis pour ce match.`,
         category: 'ai_signal',
       });
+    } else {
+      clearAlertsForMatch(match.id);
     }
 
     if (user && user.emailVerified && profileReady && isOnline) {
@@ -1673,43 +1666,6 @@ export default function App() {
       }
     }
   };
-
-  const handleSendTestAlert = async (match: SportsMatch) => {
-    if (permission === 'default') {
-      void requestPushPermission();
-    }
-    await dispatchAlert({
-      matchId: match.id,
-      title: `⚽ Alerte Direct · ${match.homeShort} ${match.homeScore}-${match.awayScore} ${match.awayShort}`,
-      body: `${match.league} · Pression offensive (${match.stats.possessionHome}% poss. · xG ${match.stats.xgHome}).`,
-      category: 'goal',
-    });
-  };
-
-  const handleEnableAllLiveAlerts = useCallback(async () => {
-    const liveOnes = matches.filter((m) => m.status === 'live');
-    if (liveOnes.length === 0) return;
-    if (permission === 'default') {
-      void requestPushPermission();
-    }
-    const nextMap = { ...alertSubs };
-    for (const m of liveOnes) {
-      nextMap[m.id] = {
-        matchId: m.id,
-        matchTitle: `${m.homeTeam} vs ${m.awayTeam}`.slice(0, 120),
-        triggers: ['goal', 'momentum', 'final_whistle'],
-        enabled: true,
-      };
-    }
-    setAlertSubs(nextMap);
-    offlineCache.saveAlerts(nextMap);
-    await dispatchAlert({
-      matchId: liveOnes[0].id,
-      title: `Alertes live activées (${liveOnes.length} matchs)`,
-      body: 'Vous recevrez instantanément chaque but, carton et fin de match.',
-      category: 'ai_signal',
-    });
-  }, [matches, alertSubs, permission, requestPushPermission, dispatchAlert]);
 
   // Upcoming football matches only
   const upcomingMatchesList = useMemo(
@@ -2112,17 +2068,6 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('alertes')}
-              className={`whitespace-nowrap shrink-0 transition-colors ${
-                activeTab === 'alertes'
-                  ? 'text-emerald-400 underline underline-offset-8'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              {t.navAlerts} {unreadCount > 0 ? `(${unreadCount})` : ''}
-            </button>
-            <button
-              type="button"
               onClick={() => setActiveTab('profil')}
               className={`whitespace-nowrap shrink-0 transition-colors ${
                 activeTab === 'profil'
@@ -2178,6 +2123,36 @@ export default function App() {
             >
               {user ? displayName.split(' ')[0] || t.navProfile : t.navSignIn}
             </button>
+
+            <button
+              type="button"
+              data-notif-trigger="true"
+              onClick={() => setIsNotificationsOpen((v) => !v)}
+              aria-expanded={isNotificationsOpen}
+              aria-label="Afficher les notifications des matchs suivis"
+              className={`relative min-h-[40px] px-2.5 rounded-xl border flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                isNotificationsOpen || subscribedUnreadCount > 0
+                  ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                  : 'bg-[#131a26] border-white/10 text-slate-200 hover:border-white/25'
+              }`}
+            >
+              {subscribedUnreadCount > 0 ? (
+                <BellRing className="w-4 h-4 text-emerald-400" />
+              ) : (
+                <Bell
+                  className={`w-4 h-4 ${
+                    enabledAlertCount > 0 ? 'text-emerald-400' : 'text-slate-400'
+                  }`}
+                />
+              )}
+              <span className="font-mono tabular-nums">{enabledAlertCount}</span>
+              {subscribedUnreadCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"
+                />
+              )}
+            </button>
           </div>
         </div>
       </header>
@@ -2223,21 +2198,44 @@ export default function App() {
               ))}
             </div>
 
+            {!isOnline && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('profil')}
+                aria-label={t.offlineLabel}
+                className="min-h-[44px] px-1.5 flex items-center gap-1 text-xs font-medium text-amber-300 whitespace-nowrap shrink-0"
+              >
+                <WifiOff className="w-4 h-4 text-amber-400" />
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => setActiveTab(isOnline ? 'alertes' : 'profil')}
-              className="min-h-[44px] px-1.5 flex items-center gap-1 text-xs font-medium text-slate-200 whitespace-nowrap shrink-0"
+              data-notif-trigger="true"
+              onClick={() => setIsNotificationsOpen((v) => !v)}
+              aria-expanded={isNotificationsOpen}
+              aria-label="Afficher les notifications des matchs suivis"
+              className={`relative min-h-[44px] px-2 flex items-center gap-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                isNotificationsOpen || subscribedUnreadCount > 0
+                  ? 'text-emerald-300'
+                  : 'text-slate-200'
+              }`}
             >
-              {!isOnline ? (
-                <>
-                  <WifiOff className="w-4 h-4 text-amber-400" />
-                  <span className="text-amber-300">{t.offlineLabel}</span>
-                </>
+              {subscribedUnreadCount > 0 ? (
+                <BellRing className="w-4 h-4 text-emerald-400" />
               ) : (
-                <>
-                  <Bell className="w-4 h-4 text-emerald-400" />
-                  <span className="font-mono tabular-nums">{unreadCount}</span>
-                </>
+                <Bell
+                  className={`w-4 h-4 ${
+                    enabledAlertCount > 0 ? 'text-emerald-400' : 'text-slate-400'
+                  }`}
+                />
+              )}
+              <span className="font-mono tabular-nums">{enabledAlertCount}</span>
+              {subscribedUnreadCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"
+                />
               )}
             </button>
           </div>
@@ -2246,38 +2244,10 @@ export default function App() {
 
       {/* Main Content Canvas */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 pt-4 sm:pt-5 pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-10 space-y-5 min-w-0 no-scroll-anchor">
-        {needRefresh && (
-          <div className="rounded-2xl bg-emerald-500/15 border border-emerald-500/40 px-4 py-3 flex items-center justify-between gap-3 text-xs text-emerald-200">
-            <div className="flex items-center gap-2.5">
-              <RefreshCw className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>{t.updateAvailable}</span>
-            </div>
-            <button
-              type="button"
-              disabled={isUpdating}
-              onClick={checkAndForceUpdate}
-              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold whitespace-nowrap shrink-0 hover:bg-emerald-400 transition-colors"
-            >
-              {isUpdating ? t.updating : t.updateNow}
-            </button>
-          </div>
-        )}
-
         {!isOnline && (
-          <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 px-4 py-3 flex items-center justify-between gap-3 text-xs text-amber-200">
-            <div className="flex items-center gap-2.5">
-              <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>{t.offlineBanner}</span>
-            </div>
-            {manualOfflineMode && (
-              <button
-                type="button"
-                onClick={() => setManualOfflineMode(false)}
-                className="underline font-semibold text-amber-300 whitespace-nowrap shrink-0"
-              >
-                {t.restoreNetwork}
-              </button>
-            )}
+          <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 px-4 py-3 flex items-center gap-2.5 text-xs text-amber-200">
+            <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>{t.offlineBanner}</span>
           </div>
         )}
 
@@ -2585,39 +2555,15 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'alertes' && (
-          <AlertsCenterView
-            matches={matches}
-            alertSubs={alertSubs}
-            notifications={notifications}
-            permission={permission}
-            pushAlertsEnabled={prefs.pushAlertsEnabled}
-            onToggleGlobalPush={(enabled) => handleUpdatePrefs({ pushAlertsEnabled: enabled })}
-            onRequestPermission={requestPushPermission}
-            onToggleMatchAlert={handleToggleAlert}
-            onEnableAllLiveAlerts={handleEnableAllLiveAlerts}
-            onUpdateTrigger={handleUpdateAlertTrigger}
-            onSendTestAlert={handleSendTestAlert}
-            onMarkAllRead={markAllRead}
-            onSelectMatch={(m) => handleOpenMatch(m.id)}
-          />
-        )}
-
         {activeTab === 'profil' && (
           <ProfileAndOfflineView
             user={user}
             authReady={authReady}
             prefs={prefs}
             saasQuota={saasQuota}
-            picks={picks}
-            matches={matches}
             isOnline={isOnline}
-            manualOfflineMode={manualOfflineMode}
             onSignIn={handleSignIn}
             onSignOut={handleSignOut}
-            onSettlePick={handleSettlePick}
-            onDeletePick={handleDeletePick}
-            onToggleManualOffline={setManualOfflineMode}
             onOpenPremium={() => setActiveTab('analyses')}
           />
         )}
@@ -2636,17 +2582,32 @@ export default function App() {
         </footer>
       </main>
 
+      <NotificationDropdown
+        isOpen={isNotificationsOpen}
+        onClose={() => setIsNotificationsOpen(false)}
+        matches={matches}
+        alertSubs={alertSubs}
+        notifications={subscribedNotifications}
+        permission={permission}
+        pushAlertsEnabled={prefs.pushAlertsEnabled}
+        onToggleGlobalPush={(enabled) => void handleUpdatePrefs({ pushAlertsEnabled: enabled })}
+        onRequestPermission={requestPushPermission}
+        onToggleMatchAlert={handleToggleAlert}
+        onUpdateTrigger={handleUpdateAlertTrigger}
+        onMarkAllRead={markAllRead}
+        onSelectMatch={(m) => handleOpenMatch(m.id, m)}
+      />
+
       {/* Mobile Fixed Bottom Tab Bar */}
       <nav
         aria-label="Navigation principale mobile"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0b0f17]/95 backdrop-blur-md border-t border-white/10 pb-safe"
       >
-        <div className={`grid ${isAdmin ? 'grid-cols-5' : 'grid-cols-4'} items-center h-15`}>
+        <div className={`grid ${isAdmin ? 'grid-cols-4' : 'grid-cols-3'} items-center h-15`}>
           {(
             [
               { key: 'pronostics', label: t.mobilePronos, icon: Activity },
               { key: 'analyses', label: t.mobilePremium, icon: Crown },
-              { key: 'alertes', label: t.mobileAlerts, icon: Bell },
               { key: 'profil', label: t.mobileProfile, icon: UserIcon },
               ...(isAdmin ? [{ key: 'admin', label: 'Admin', icon: Shield }] : []),
             ] as { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[]

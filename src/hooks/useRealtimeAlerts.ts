@@ -73,7 +73,7 @@ export function useRealtimeAlerts({
 
     const scheduleWsReconnect = () => {
       if (disposed || reconnectTimer !== null) return;
-      const delay = Math.min(15000, 1500 * Math.pow(1.6, attempt));
+      const delay = Math.min(10000, 600 * Math.pow(1.5, attempt));
       attempt += 1;
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = null;
@@ -95,7 +95,7 @@ export function useRealtimeAlerts({
           if (socket.readyState !== WebSocket.OPEN) {
             startSseFallback();
           }
-        }, 2500);
+        }, 1200);
 
         socket.onopen = () => {
           attempt = 0;
@@ -103,7 +103,6 @@ export function useRealtimeAlerts({
             window.clearTimeout(wsConnectTimeout);
             wsConnectTimeout = null;
           }
-          // WebSocket is primary real-time channel; stop fallback SSE to avoid duplicate work
           closeSse();
         };
 
@@ -142,11 +141,19 @@ export function useRealtimeAlerts({
         connectWebSocket();
       }
     };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && (!ws || ws.readyState === WebSocket.CLOSED)) {
+        attempt = 0;
+        connectWebSocket();
+      }
+    };
     window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisible);
 
     return () => {
       disposed = true;
       window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisible);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (wsConnectTimeout !== null) window.clearTimeout(wsConnectTimeout);
       if (ws) {

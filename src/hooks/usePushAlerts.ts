@@ -54,25 +54,36 @@ async function trySystemNotification(title: string, body: string, tag: string) {
         existingReg ||
         (await Promise.race<ServiceWorkerRegistration | undefined>([
           navigator.serviceWorker.ready,
-          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 650)),
+          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 500)),
         ]));
       if (swReg && typeof swReg.showNotification === 'function') {
-        await swReg.showNotification(title, {
+        const opts: NotificationOptions & { renotify?: boolean; vibrate?: number[] } = {
           body,
           icon: '/pwa-192x192.png',
           badge: '/pwa-192x192.png',
           tag,
-        });
+          renotify: true,
+          vibrate: [120, 40, 120],
+        };
+        await swReg.showNotification(title, opts);
         return;
       }
     }
 
     // Fallback when SW isn't active (Vite dev / iOS / iframe)
-    new Notification(title, {
+    const notif = new Notification(title, {
       body,
       icon: '/pwa-192x192.png',
       tag,
     });
+    notif.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        // ignore
+      }
+      notif.close();
+    };
   } catch {
     // Restricted iframe or browser environment — in-app toast already handled
   }
@@ -151,7 +162,7 @@ export function usePushAlerts(enabled: boolean) {
 
       setAlerts((prev) => {
         if (prev.some((item) => item.id === entry.id)) return prev;
-        return [entry, ...prev].slice(0, 30);
+        return [entry, ...prev].slice(0, 40);
       });
 
       if (enabled) {
@@ -182,6 +193,17 @@ export function usePushAlerts(enabled: boolean) {
     setAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
   }, []);
 
+  const clearAlertsForMatch = useCallback((matchId: string) => {
+    setAlerts((prev) => prev.filter((a) => a.matchId !== matchId));
+  }, []);
+
+  const pruneUnsubscribedAlerts = useCallback((enabledIds: Set<string>) => {
+    setAlerts((prev) => {
+      const filtered = prev.filter((a) => enabledIds.has(a.matchId));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, []);
+
   return {
     permission,
     alerts,
@@ -191,5 +213,7 @@ export function usePushAlerts(enabled: boolean) {
     requestPushPermission,
     dispatchAlert,
     markAllRead,
+    clearAlertsForMatch,
+    pruneUnsubscribedAlerts,
   };
 }

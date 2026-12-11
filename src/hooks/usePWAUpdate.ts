@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { registerSW } from 'virtual:pwa-register';
 
 async function purgeRuntimeCaches() {
@@ -15,9 +15,11 @@ async function purgeRuntimeCaches() {
   }
 }
 
+/**
+ * Automatically checks and applies Service Worker / app updates on startup
+ * and when the app/site regains focus, without displaying any manual button.
+ */
 export function usePWAUpdate() {
-  const [needRefresh, setNeedRefresh] = useState(false);
-  const [isUpdating, setIsUpdating] = useState(false);
   const updateSWRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const hadControllerRef = useRef<boolean>(
@@ -28,13 +30,11 @@ export function usePWAUpdate() {
   const reloadingRef = useRef(false);
 
   useEffect(() => {
-    // Only register Service Worker in production builds to avoid dev-mode SW module errors
     if (!import.meta.env.PROD || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
       return;
     }
 
     const handleControllerChange = () => {
-      // Only reload when replacing an already-active SW (never on initial install)
       if (!hadControllerRef.current) {
         hadControllerRef.current = true;
         return;
@@ -48,19 +48,29 @@ export function usePWAUpdate() {
 
     navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
 
+    const applyUpdate = () => {
+      void purgeRuntimeCaches().finally(() => {
+        if (updateSWRef.current) {
+          void updateSWRef.current(true);
+        }
+      });
+    };
+
     let updateSW: ((reloadPage?: boolean) => Promise<void>) | null = null;
     try {
       updateSW = registerSW({
         immediate: true,
         onNeedRefresh() {
-          setNeedRefresh(true);
-          if (updateSWRef.current) {
-            void updateSWRef.current(true);
-          }
+          applyUpdate();
         },
         onRegisteredSW(_swUrl, registration) {
           if (!registration) return;
           registrationRef.current = registration;
+          // Immediately apply any pending update at launch
+          if (registration.waiting) {
+            applyUpdate();
+            return;
+          }
           registration.update().catch(() => {});
         },
         onRegisterError() {
@@ -75,7 +85,13 @@ export function usePWAUpdate() {
     updateSWRef.current = updateSW;
 
     const triggerCheck = () => {
-      registrationRef.current?.update().catch(() => {});
+      const reg = registrationRef.current;
+      if (!reg) return;
+      if (reg.waiting) {
+        applyUpdate();
+        return;
+      }
+      reg.update().catch(() => {});
     };
 
     const handleVisibility = () => {
@@ -95,26 +111,4 @@ export function usePWAUpdate() {
       navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
     };
   }, []);
-
-  const checkAndForceUpdate = useCallback(async () => {
-    setIsUpdating(true);
-    try {
-      if (registrationRef.current) {
-        await registrationRef.current.update().catch(() => {});
-      }
-      await purgeRuntimeCaches();
-      if (updateSWRef.current) {
-        await updateSWRef.current(true);
-      }
-      window.location.reload();
-    } finally {
-      setIsUpdating(false);
-    }
-  }, []);
-
-  return {
-    needRefresh,
-    isUpdating,
-    checkAndForceUpdate,
-  };
 }

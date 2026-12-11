@@ -3442,6 +3442,14 @@ async function fetchFastLiveFootballSnapshot(): Promise<SportsMatch[]> {
       leagueFr: 'Bundesliga',
       country: 'Allemagne',
     },
+    {
+      url: `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${today.espnDate}`,
+      espnPath: 'soccer/all',
+      sport: 'football',
+      category: 'club',
+      leagueFr: 'Championnats Mondiaux',
+      country: 'International',
+    },
   ];
 
   const [espnRes, live365, liveLs] = await Promise.all([
@@ -3486,7 +3494,8 @@ async function fetchFastLiveFootballSnapshot(): Promise<SportsMatch[]> {
       (existing.status !== 'live' && normalized.status === 'live') ||
       normalized.homeScore > existing.homeScore ||
       normalized.awayScore > existing.awayScore ||
-      (normalized.status === 'finished' && existing.status === 'live')
+      (normalized.status === 'finished' && existing.status === 'live') ||
+      (normalized.minuteOrTime && normalized.minuteOrTime !== existing.minuteOrTime)
     ) {
       byId.set(canonicalId, {
         ...existing,
@@ -3502,6 +3511,27 @@ async function fetchFastLiveFootballSnapshot(): Promise<SportsMatch[]> {
     if (r.status !== 'fulfilled') continue;
     const { cfg, events } = r.value;
     for (const ev of events) {
+      const evName = typeof ev.name === 'string' ? ev.name : undefined;
+      if (Array.isArray(ev.groupings)) {
+        for (const grp of ev.groupings as Record<string, unknown>[]) {
+          const comps = Array.isArray(grp.competitions)
+            ? (grp.competitions as Record<string, unknown>[])
+            : [];
+          for (const comp of comps) {
+            const mapped = mapEspnCompetitionToMatch(
+              comp,
+              ev,
+              cfg,
+              yesterday.isoDate,
+              today.isoDate,
+              tomorrow.isoDate,
+              evName,
+            );
+            if (mapped) pushOrMerge(mapped);
+          }
+        }
+        continue;
+      }
       const comps = Array.isArray(ev.competitions)
         ? (ev.competitions as Record<string, unknown>[])
         : [];
