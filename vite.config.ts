@@ -18,7 +18,7 @@ export default defineConfig(() => {
           name: 'ApexProno — Pronostics Sportifs',
           short_name: 'ApexProno',
           description:
-            'Pronostics sportifs en temps réel, analyses IA calibrées, alertes en direct et mode hors-ligne.',
+            'Pronostics sportifs gratuits en temps réel, analyses IA calibrées, alertes push en direct et rappel quotidien à 08h00.',
           theme_color: '#0b0f17',
           background_color: '#0b0f17',
           display: 'standalone',
