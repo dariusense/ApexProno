@@ -1,7 +1,7 @@
 import React from 'react';
 import type { User } from 'firebase/auth';
 import { Cloud, Crown, LogIn, LogOut } from 'lucide-react';
-import { FREE_DAILY_AI_LIMIT, type SaasQuotaStatus } from '../shared/sportsData';
+import type { SaasQuotaStatus } from '../shared/sportsData';
 import type { LocalUserPreferences } from '../services/offlineCache';
 import { SupportContactCard } from './SupportContactCard';
 
@@ -19,14 +19,10 @@ interface ProfileAndOfflineViewProps {
 export const ProfileAndOfflineView: React.FC<ProfileAndOfflineViewProps> = ({
   user,
   authReady,
-  prefs,
-  saasQuota,
   isOnline,
   onSignIn,
   onSignOut,
-  onOpenPremium,
 }) => {
-  const isPremium = prefs.subscriptionTier === 'premium';
 
   return (
     <div className="grid lg:grid-cols-12 gap-6 items-start">
@@ -69,30 +65,17 @@ export const ProfileAndOfflineView: React.FC<ProfileAndOfflineViewProps> = ({
             </div>
           )}
 
-          {/* SaaS Plan & Quota Card */}
-          <div className="p-3.5 rounded-xl bg-[#0b0f17] border border-white/10 flex items-center justify-between gap-3">
+          {/* Open Free Access Card */}
+          <div className="p-3.5 rounded-xl bg-[#0b0f17] border border-emerald-500/25 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="text-xs font-semibold text-white flex items-center gap-1.5">
-                <Crown
-                  className={`w-3.5 h-3.5 ${isPremium ? 'text-amber-400' : 'text-emerald-400'}`}
-                />
-                <span>{isPremium ? 'Plan Pro Élite · Actif' : 'Plan Starter · Gratuit (0 €/mois)'}</span>
+                <Crown className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Accès complet · 100 % Gratuit</span>
               </div>
-              <div className="text-[11px] text-slate-400 mt-0.5 font-mono tabular-nums">
-                {isPremium
-                  ? 'Analyses IA & stratégies illimitées'
-                  : `Quota IA : ${saasQuota?.usedToday ?? 0}/${saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT} analyses aujourd’hui`}
+              <div className="text-[11px] text-slate-400 mt-0.5">
+                Analyses IA, verdicts d’experts et scores exacts illimités
               </div>
             </div>
-            {!isPremium && onOpenPremium && (
-              <button
-                type="button"
-                onClick={onOpenPremium}
-                className="min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 text-xs font-bold hover:bg-amber-300 transition-colors shrink-0"
-              >
-                Pro Élite
-              </button>
-            )}
           </div>
         </div>
       </section>

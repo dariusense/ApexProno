@@ -176,7 +176,7 @@ export const SupportContactCard: React.FC<SupportContactCardProps> = ({
         <div className="space-y-1 min-w-0">
           <h3 className="font-display text-2xl font-bold text-white">Support & Assistance</h3>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Besoin d’aide sur un abonnement Pro Élite, un pronostic ou votre compte ? Écrivez directement à{' '}
+            Besoin d’aide sur un pronostic, un match ou votre compte ? Écrivez directement à{' '}
             <span className="text-emerald-300 font-medium">ApexProno Support</span>.
           </p>
         </div>
@@ -226,7 +226,7 @@ export const SupportContactCard: React.FC<SupportContactCardProps> = ({
                   setSubject(e.target.value);
                   if (sentOk) setSentOk(false);
                 }}
-                placeholder="Ex : Question sur l’accès Pro Élite ou un match"
+                placeholder="Ex : Question sur un match ou votre compte"
                 className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#0b0f17] border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
               />
             </div>

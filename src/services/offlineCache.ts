@@ -88,7 +88,13 @@ const KEYS = {
   LAST_SYNC: 'apexprono_last_sync_v4',
   LANGUAGE: 'apexprono_lang_v1',
   OWNER_UID: 'apexprono_owner_uid_v1',
+  DAILY_REMINDER: 'apexprono_daily_reminder_v1',
 };
+
+export interface DailyReminderState {
+  enabled: boolean;
+  lastSentDate: string;
+}
 
 export const DEFAULT_PREFS: LocalUserPreferences = {
   riskProfile: 'equilibre',
@@ -288,6 +294,19 @@ export const offlineCache = {
       // ignore
     }
   },
+  getDailyReminderState: (): DailyReminderState => {
+    const raw = readJson<Partial<DailyReminderState>>(KEYS.DAILY_REMINDER, {});
+    return {
+      enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
+      lastSentDate: typeof raw.lastSentDate === 'string' ? raw.lastSentDate : '',
+    };
+  },
+  saveDailyReminderState: (state: DailyReminderState) =>
+    writeJson(KEYS.DAILY_REMINDER, {
+      enabled: Boolean(state.enabled),
+      lastSentDate: typeof state.lastSentDate === 'string' ? state.lastSentDate : '',
+    }),
+
   clearUserSessionData: () => {
     try {
       localStorage.removeItem(KEYS.PICKS);

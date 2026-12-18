@@ -20,7 +20,7 @@ import {
   BellRing,
   Calendar,
   ChevronRight,
-  Crown,
+  Clock,
   Flame,
   Globe,
   Radio,
@@ -65,6 +65,7 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePushAlerts } from './hooks/usePushAlerts';
 import { useRealtimeAlerts } from './hooks/useRealtimeAlerts';
 import { usePWAUpdate } from './hooks/usePWAUpdate';
+import { useDailyMorningReminder } from './hooks/useDailyMorningReminder';
 import { MatchDetailSheet } from './components/MatchDetailSheet';
 import { PremiumExpertView } from './components/PremiumExpertView';
 import { NotificationDropdown } from './components/NotificationDropdown';
@@ -73,7 +74,7 @@ import { StartupSplash } from './components/StartupSplash';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { logUserActivity } from './services/activityLogger';
 import { APEX_LOGO_DATA_URL } from './assets/apexLogoInline';
-import { Lock, TrendingUp } from 'lucide-react';
+import { Award, TrendingUp } from 'lucide-react';
 import { MarketMovementsModal } from './components/MarketMovementsModal';
 
 type TabKey = 'pronostics' | 'analyses' | 'profil' | 'admin';
@@ -156,7 +157,6 @@ export default function App() {
   const [isMatchesLoading, setIsMatchesLoading] = useState<boolean>(
     () => offlineCache.getMatches().length === 0,
   );
-  const [isRefreshingMatches, setIsRefreshingMatches] = useState(false);
 
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [externalSelectedMatch, setExternalSelectedMatch] = useState<SportsMatch | null>(null);
@@ -194,18 +194,7 @@ export default function App() {
     }).format(new Date());
     return offlineCache.getDailyUnlockedMatchIds(today);
   });
-  const [quotaExceeded, setQuotaExceeded] = useState(() => {
-    const today = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Europe/Paris',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
-    return (
-      offlineCache.getPrefs().subscriptionTier !== 'premium' &&
-      offlineCache.getDailyUnlockedMatchIds(today).length >= FREE_DAILY_AI_LIMIT
-    );
-  });
+  const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [saasQuota, setSaasQuota] = useState<SaasQuotaStatus>(() => {
     const today = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Europe/Paris',
@@ -214,12 +203,11 @@ export default function App() {
       day: '2-digit',
     }).format(new Date());
     const localIds = offlineCache.getDailyUnlockedMatchIds(today);
-    const isPrem = offlineCache.getPrefs().subscriptionTier === 'premium';
     return {
-      plan: isPrem ? 'premium' : 'free',
-      dailyLimit: isPrem ? null : FREE_DAILY_AI_LIMIT,
+      plan: 'free',
+      dailyLimit: null,
       usedToday: localIds.length,
-      remainingToday: isPrem ? null : Math.max(0, FREE_DAILY_AI_LIMIT - localIds.length),
+      remainingToday: null,
       resetDateParis: today,
       unlockedMatchIds: localIds,
     };
@@ -252,7 +240,6 @@ export default function App() {
   const [followedMatchIds, setFollowedMatchIds] = useState<string[]>(() =>
     offlineCache.getFollowedMatchIds(),
   );
-  const [lastSync, setLastSync] = useState<string | null>(() => offlineCache.getLastSync());
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -277,6 +264,41 @@ export default function App() {
     pruneUnsubscribedAlerts,
   } = usePushAlerts(prefs.pushAlertsEnabled);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [morningToast, setMorningToast] = useState<{ title: string; body: string } | null>(null);
+  const morningToastTimerRef = useRef<number | null>(null);
+
+  const dismissMorningToast = useCallback(() => {
+    if (morningToastTimerRef.current !== null) {
+      window.clearTimeout(morningToastTimerRef.current);
+      morningToastTimerRef.current = null;
+    }
+    setMorningToast(null);
+  }, []);
+
+  const showMorningBanner = useCallback((payload: { title: string; body: string }) => {
+    if (morningToastTimerRef.current !== null) {
+      window.clearTimeout(morningToastTimerRef.current);
+    }
+    setMorningToast(payload);
+    morningToastTimerRef.current = window.setTimeout(() => {
+      morningToastTimerRef.current = null;
+      setMorningToast(null);
+    }, 8000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (morningToastTimerRef.current !== null) {
+        window.clearTimeout(morningToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const morningReminder = useDailyMorningReminder({
+    language,
+    onTriggerBanner: showMorningBanner,
+    onRequestPermission: requestPushPermission,
+  });
 
   const enabledAlertMatchIds = useMemo(
     () =>
@@ -642,18 +664,15 @@ export default function App() {
             const effectiveIds = mergedIds.slice(0, FREE_DAILY_AI_LIMIT);
             setUnlockedMatchIds(effectiveIds);
             setSaasQuota({
-              plan: nextTier,
-              dailyLimit: nextTier === 'premium' ? null : FREE_DAILY_AI_LIMIT,
+              plan: 'free',
+              dailyLimit: null,
               usedToday: effectiveIds.length,
-              remainingToday:
-                nextTier === 'premium'
-                  ? null
-                  : Math.max(0, FREE_DAILY_AI_LIMIT - effectiveIds.length),
+              remainingToday: null,
               resetDateParis: todayIsoNow,
               unlockedMatchIds: effectiveIds,
             });
-            setQuotaExceeded(nextTier !== 'premium' && effectiveIds.length >= FREE_DAILY_AI_LIMIT);
-          } else if (nextTier === 'premium') {
+            setQuotaExceeded(false);
+          } else {
             setQuotaExceeded(false);
           }
         }
@@ -752,12 +771,11 @@ export default function App() {
   }, [authReady, user, profileReady]);
 
   const applyMatchesSnapshot = useCallback(
-    (footballOnly: SportsMatch[], nextDate: string, serverTime: string, fingerprint: string) => {
+    (footballOnly: SportsMatch[], nextDate: string, _serverTime: string, fingerprint: string) => {
       matchesFingerprintRef.current = fingerprint;
       setMatches(footballOnly);
       if (nextDate) setParisDate(nextDate);
       offlineCache.saveMatches(footballOnly, [], nextDate);
-      setLastSync(serverTime || new Date().toISOString());
       setApiError(null);
     },
     [],
@@ -828,9 +846,7 @@ export default function App() {
         return;
       }
       lastFetchAtRef.current = Date.now();
-      if (forceRefresh) {
-        setIsRefreshingMatches(true);
-      } else {
+      if (!forceRefresh) {
         setIsMatchesLoading((prev) => prev || matchesCountRef.current === 0);
       }
 
@@ -934,7 +950,6 @@ export default function App() {
         }
       } finally {
         setIsMatchesLoading(false);
-        setIsRefreshingMatches(false);
       }
     },
     [isOnline, dispatchAlert, applyMatchesSnapshot, schedulePendingMatchesFlush],
@@ -990,16 +1005,12 @@ export default function App() {
         setUnlockedMatchIds(syncedIds);
         setSaasQuota({
           ...q,
+          dailyLimit: null,
           usedToday: mergedUsed,
-          remainingToday:
-            q.dailyLimit != null ? Math.max(0, q.dailyLimit - mergedUsed) : null,
+          remainingToday: null,
           unlockedMatchIds: syncedIds,
         });
-        if (q.plan === 'premium') {
-          setQuotaExceeded(false);
-        } else if (q.dailyLimit != null && mergedUsed >= q.dailyLimit) {
-          setQuotaExceeded(true);
-        }
+        setQuotaExceeded(false);
         if (syncedIds.length > 0) {
           void persistDailyQuotaToCloud(syncedIds, resetDate);
         }
@@ -1018,117 +1029,10 @@ export default function App() {
       if (fallbackMatch) {
         setExternalSelectedMatch(fallbackMatch);
       }
-      if (prefs.subscriptionTier === 'premium') {
-        setSelectedMatchId(matchId);
-        return;
-      }
-
-      const today = getTodayParisIso();
-      const serverIds = saasQuota.unlockedMatchIds || [];
-      const combined = Array.from(
-        new Set([...offlineCache.getDailyUnlockedMatchIds(today), ...unlockedMatchIds, ...serverIds]),
-      );
-
-      const alreadyUnlocked = combined.slice(0, FREE_DAILY_AI_LIMIT).includes(matchId);
-      const effectiveUsed = Math.max(combined.length, saasQuota.usedToday);
-
-      if (alreadyUnlocked) {
-        setSelectedMatchId(matchId);
-        return;
-      }
-
-      if (effectiveUsed >= FREE_DAILY_AI_LIMIT || quotaExceeded) {
-        setQuotaExceeded(true);
-        setSelectedMatchId(matchId);
-        return;
-      }
-
-      // Immediately consume 1 of the 3 daily accesses on click
-      const recorded = offlineCache.recordDailyUnlockedMatchId(
-        matchId,
-        today,
-        FREE_DAILY_AI_LIMIT,
-      );
-      if (!recorded.allowed) {
-        setQuotaExceeded(true);
-        setSelectedMatchId(matchId);
-        return;
-      }
-
-      const nextIds = recorded.matchIds;
-      setUnlockedMatchIds(nextIds);
-      setSaasQuota((prev) => ({
-        ...prev,
-        usedToday: Math.max(prev.usedToday, nextIds.length),
-        remainingToday:
-          prev.dailyLimit != null
-            ? Math.max(0, prev.dailyLimit - Math.max(prev.usedToday, nextIds.length))
-            : null,
-        resetDateParis: today,
-        unlockedMatchIds: nextIds,
-      }));
-      if (nextIds.length >= FREE_DAILY_AI_LIMIT) {
-        setQuotaExceeded(true);
-      }
-      void persistDailyQuotaToCloud(nextIds, today);
-
+      setQuotaExceeded(false);
       setSelectedMatchId(matchId);
-
-      if (isOnline) {
-        void (async () => {
-          try {
-            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-            if (user) {
-              try {
-                const token = await user.getIdToken();
-                headers.Authorization = `Bearer ${token}`;
-              } catch {
-                // IP-bound quota fallback
-              }
-            }
-            const resp = await fetch('/api/saas/consume', {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({ matchId }),
-            });
-            const data = await parseJsonSafe<{ quota?: SaasQuotaStatus; code?: string }>(resp);
-            if (data.quota) {
-              const synced = offlineCache.syncDailyUnlockedMatchIds(
-                data.quota.unlockedMatchIds || [],
-                data.quota.resetDateParis || today,
-              );
-              setUnlockedMatchIds(synced);
-              setSaasQuota({
-                ...data.quota,
-                usedToday: Math.max(data.quota.usedToday, synced.length),
-                remainingToday:
-                  data.quota.dailyLimit != null
-                    ? Math.max(0, data.quota.dailyLimit - Math.max(data.quota.usedToday, synced.length))
-                    : null,
-                unlockedMatchIds: synced,
-              });
-              void persistDailyQuotaToCloud(synced, data.quota.resetDateParis || today);
-            }
-            if (resp.status === 402 || data.code === 'SAAS_QUOTA_EXCEEDED') {
-              setQuotaExceeded(true);
-            }
-          } catch {
-            // Non-fatal background sync
-          }
-        })();
-      }
     },
-    [
-      prefs.subscriptionTier,
-      getTodayParisIso,
-      saasQuota.unlockedMatchIds,
-      saasQuota.usedToday,
-      unlockedMatchIds,
-      quotaExceeded,
-      isOnline,
-      user,
-      persistDailyQuotaToCloud,
-    ],
+    [],
   );
 
   const handleSignIn = async () => {
@@ -1167,10 +1071,6 @@ export default function App() {
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Erreur lors de la déconnexion.');
     }
-  };
-
-  const handleOpenRegistration = () => {
-    void handleSignIn();
   };
 
   const handleVerifySubscription = useCallback(async (): Promise<boolean> => {
@@ -1303,14 +1203,7 @@ export default function App() {
         );
         setUnlockedMatchIds(recorded.matchIds);
         void persistDailyQuotaToCloud(recorded.matchIds, today);
-        if (
-          prefs.subscriptionTier !== 'premium' &&
-          recorded.matchIds.length >= FREE_DAILY_AI_LIMIT
-        ) {
-          setQuotaExceeded(true);
-        } else {
-          setQuotaExceeded(false);
-        }
+        setQuotaExceeded(false);
         const evalItem = data.evaluation;
         setEvaluations((prev) => ({ ...prev, [evalItem.matchId]: evalItem }));
         offlineCache.saveEvaluation(evalItem);
@@ -1397,14 +1290,7 @@ export default function App() {
         );
         setUnlockedMatchIds(recorded.matchIds);
         void persistDailyQuotaToCloud(recorded.matchIds, today);
-        if (
-          prefs.subscriptionTier !== 'premium' &&
-          recorded.matchIds.length >= FREE_DAILY_AI_LIMIT
-        ) {
-          setQuotaExceeded(true);
-        } else {
-          setQuotaExceeded(false);
-        }
+        setQuotaExceeded(false);
         const analysisItem = data.analysis;
         setAnalyses((prev) => ({ ...prev, [analysisItem.matchId]: analysisItem }));
         offlineCache.saveAnalysis(analysisItem);
@@ -1792,12 +1678,6 @@ export default function App() {
     [matches, selectedMatchId, externalSelectedMatch],
   );
 
-  const isMarketMovementsLocked =
-    prefs.subscriptionTier !== 'premium' &&
-    (quotaExceeded ||
-      unlockedMatchIds.length >= FREE_DAILY_AI_LIMIT ||
-      (saasQuota.dailyLimit != null && saasQuota.usedToday >= saasQuota.dailyLimit));
-
   const renderMatchCard = (match: SportsMatch) => {
     const evalItem = evaluations[match.id];
     const rankItem = rankings[match.id];
@@ -1806,11 +1686,6 @@ export default function App() {
     const isFavoriteLeague = prefs.favoriteLeagues.includes(match.league);
     const isFavoriteSport = prefs.favoriteSports.includes(match.sport);
     const isFavorite = isFavoriteLeague || isFavoriteSport;
-
-    const isCardQuotaLocked =
-      prefs.subscriptionTier !== 'premium' &&
-      (quotaExceeded || unlockedMatchIds.length >= FREE_DAILY_AI_LIMIT) &&
-      !unlockedMatchIds.slice(0, FREE_DAILY_AI_LIMIT).includes(match.id);
 
     return (
       <article
@@ -1964,15 +1839,13 @@ export default function App() {
             </div>
           </div>
 
-          {prefs.subscriptionTier === 'premium' && (
-            <div className="text-xs text-emerald-300 font-medium truncate">
-              {evalItem
-                ? `IA : ${evalItem.recommendedMarketLabel} · Mise ${evalItem.kellyStakePct}%`
-                : safety.priorityTier === 'priority_safe'
-                  ? `Option Sûre : ${safety.safeMarketLabel} (~${safety.doubleChanceProb}%)`
-                  : `Analyse Tactique : xG ${(match.stats.xgHome + match.stats.xgAway).toFixed(2)} · ${safety.safeMarketLabel}`}
-            </div>
-          )}
+          <div className="text-xs text-emerald-300 font-medium truncate">
+            {evalItem
+              ? `IA : ${evalItem.recommendedMarketLabel} · Mise ${evalItem.kellyStakePct}%`
+              : safety.priorityTier === 'priority_safe'
+                ? `Option Sûre : ${safety.safeMarketLabel} (~${safety.doubleChanceProb}%)`
+                : `Analyse Tactique : xG ${(match.stats.xgHome + match.stats.xgAway).toFixed(2)} · ${safety.safeMarketLabel}`}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 pt-2 border-t border-white/10">
@@ -1982,15 +1855,10 @@ export default function App() {
               e.stopPropagation();
               handleOpenMatch(match.id);
             }}
-            className={`flex-1 min-h-[44px] px-3.5 py-2 rounded-xl font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 ${
-              isCardQuotaLocked
-                ? 'bg-amber-500/15 border border-amber-500/35 text-amber-300 hover:bg-amber-500/25'
-                : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-            }`}
+            className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 bg-emerald-500 text-slate-950 hover:bg-emerald-400"
           >
-            {isCardQuotaLocked && <Lock className="w-3.5 h-3.5 shrink-0" />}
-            <span>{isCardQuotaLocked ? 'Verrouillé · Pro Élite' : t.statsAndAi}</span>
-            {!isCardQuotaLocked && <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
+            <span>{t.statsAndAi}</span>
+            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
           </button>
           <button
             type="button"
@@ -2478,17 +2346,9 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowMarketMovements(true)}
-                  className={`min-h-[44px] px-4 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
-                    isMarketMovementsLocked
-                      ? 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25'
-                      : 'bg-[#131a26] border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/15'
-                  }`}
+                  className="min-h-[44px] px-4 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 bg-[#131a26] border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/15"
                 >
-                  {isMarketMovementsLocked ? (
-                    <Lock className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
-                  )}
+                  <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>Mouvements de Cotes · Top 5</span>
                 </button>
               </div>
@@ -2596,6 +2456,10 @@ export default function App() {
         onUpdateTrigger={handleUpdateAlertTrigger}
         onMarkAllRead={markAllRead}
         onSelectMatch={(m) => handleOpenMatch(m.id, m)}
+        dailyReminderEnabled={morningReminder.enabled}
+        dailyReminderTimezone={morningReminder.timezone}
+        onToggleDailyReminder={(next) => void morningReminder.toggleEnabled(next)}
+        onTestDailyReminder={() => void morningReminder.sendTestReminder()}
       />
 
       {/* Mobile Fixed Bottom Tab Bar */}
@@ -2607,7 +2471,7 @@ export default function App() {
           {(
             [
               { key: 'pronostics', label: t.mobilePronos, icon: Activity },
-              { key: 'analyses', label: t.mobilePremium, icon: Crown },
+              { key: 'analyses', label: t.mobilePremium, icon: Award },
               { key: 'profil', label: t.mobileProfile, icon: UserIcon },
               ...(isAdmin ? [{ key: 'admin', label: 'Admin', icon: Shield }] : []),
             ] as { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[]
@@ -2641,7 +2505,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              if (latestToast.matchId) handleOpenMatch(latestToast.matchId);
+              if (latestToast.matchId && !latestToast.matchId.startsWith('__')) {
+                handleOpenMatch(latestToast.matchId);
+              }
               dismissToast();
             }}
             className="flex items-start gap-2.5 text-left min-w-0 flex-1"
@@ -2660,6 +2526,42 @@ export default function App() {
             type="button"
             onClick={dismissToast}
             aria-label="Fermer la notification"
+            className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-white/10 shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Daily 08:00 Morning Reminder Toast Banner */}
+      {morningToast && !latestToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-14 md:top-20 left-3 right-3 sm:left-auto sm:right-5 sm:w-96 z-50 rounded-2xl bg-[#131a26]/95 backdrop-blur-md border border-emerald-500/50 p-3.5 shadow-2xl flex items-start justify-between gap-3"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('pronostics');
+              dismissMorningToast();
+            }}
+            className="flex items-start gap-2.5 text-left min-w-0 flex-1"
+          >
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+              <Clock className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-xs font-bold text-white truncate">{morningToast.title}</div>
+              <p className="text-[11px] text-slate-300 leading-snug line-clamp-2">
+                {morningToast.body}
+              </p>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={dismissMorningToast}
+            aria-label="Fermer le rappel quotidien"
             className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-white/10 shrink-0"
           >
             <X className="w-4 h-4" />
@@ -2704,8 +2606,8 @@ export default function App() {
       <MarketMovementsModal
         isOpen={showMarketMovements}
         onClose={() => setShowMarketMovements(false)}
-        isPremium={prefs.subscriptionTier === 'premium'}
-        isQuotaExhausted={isMarketMovementsLocked}
+        isPremium={true}
+        isQuotaExhausted={false}
         saasQuota={saasQuota}
         unlockedMatchIds={unlockedMatchIds}
         isOnline={isOnline}

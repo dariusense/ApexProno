@@ -7,9 +7,7 @@ import {
   Check,
   Clock,
   Cpu,
-  Crown,
   History,
-  Lock,
   Radio,
   RefreshCw,
   Shield,
@@ -21,7 +19,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  FREE_DAILY_AI_LIMIT,
   MARKET_LABELS_FR,
   computeMatchSafetyProfile,
   computePoissonExactScores,
@@ -297,9 +294,6 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
   analysis,
   ranking,
   prefs,
-  saasQuota,
-  unlockedMatchIds = [],
-  quotaExceeded = false,
   language,
   isOnline,
   isEvaluating,
@@ -307,12 +301,10 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
   apiError,
   alertSub,
   isFollowingMatch = false,
-  onToggleFollowMatch,
   onRunDecision,
   onRunDeepAnalysis,
   onSavePick,
   onToggleAlert,
-  onOpenPremium,
 }) => {
   const t = UI_TRANSLATIONS[language];
   const [savedFeedback, setSavedFeedback] = useState(false);
@@ -403,31 +395,10 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
     };
   }, [match?.id, match?.status, match?.espnSportPath, match?.espnEventId, isOnline, fetchDetails]);
 
-  const isPremium = prefs.subscriptionTier === 'premium';
-  const effectiveUnlockedIds = (
-    unlockedMatchIds.length > 0 ? unlockedMatchIds : saasQuota?.unlockedMatchIds || []
-  ).slice(0, FREE_DAILY_AI_LIMIT);
-  const effectiveUsedToday = Math.max(saasQuota?.usedToday ?? 0, effectiveUnlockedIds.length);
-  const isMatchUnlocked = Boolean(
-    match && (isPremium || effectiveUnlockedIds.includes(match.id)),
-  );
-  const isQuotaReached =
-    !isPremium &&
-    (quotaExceeded ||
-      effectiveUsedToday >= (saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT));
-  // Zero-tolerance lock: once 3/3 trials are used, any non-unlocked match is strictly locked
-  // regardless of any previously cached evaluation/analysis.
-  const isDecisionLocked = Boolean(match && !isPremium && isQuotaReached && !isMatchUnlocked);
-  const isAnalysisLocked = isDecisionLocked;
-
   useEffect(() => {
     if (!match || !isOnline) return;
     const matchId = match.id;
-    if (isDecisionLocked || (!isPremium && !isMatchUnlocked && isQuotaReached)) {
-      return;
-    }
     if (
-      !isDecisionLocked &&
       !evaluation &&
       !isEvaluating &&
       !autoTriggeredRef.current.has(`eval:${matchId}`)
@@ -436,7 +407,6 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
       onRunDecision(match);
     }
     if (
-      !isAnalysisLocked &&
       !analysis &&
       !isAnalyzing &&
       !autoTriggeredRef.current.has(`analysis:${matchId}`)
@@ -448,11 +418,6 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
     match?.id,
     evaluation,
     analysis,
-    isPremium,
-    isMatchUnlocked,
-    isQuotaReached,
-    isDecisionLocked,
-    isAnalysisLocked,
     isOnline,
     isEvaluating,
     isAnalyzing,
@@ -653,87 +618,56 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
               </div>
               <button
                 type="button"
-                disabled={isDecisionLocked || isEvaluating || !isOnline}
+                disabled={isEvaluating || !isOnline}
                 onClick={() => onRunDecision(match)}
-                className={
-                  isDecisionLocked
-                    ? 'min-h-[44px] px-4 py-2 rounded-xl border border-white/15 bg-white/5 text-slate-400 font-medium text-xs opacity-60 cursor-not-allowed whitespace-nowrap shrink-0'
-                    : 'min-h-[44px] px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-xs hover:bg-emerald-400 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0'
-                }
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-xs hover:bg-emerald-400 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
-                {isDecisionLocked
-                  ? 'Évaluer avec l’IA'
-                  : isEvaluating
-                    ? 'Calcul calibré...'
-                    : evaluation
-                      ? 'Recalculer'
-                      : 'Évaluer avec l’IA'}
+                {isEvaluating
+                  ? 'Calcul calibré...'
+                  : evaluation
+                    ? 'Recalculer'
+                    : 'Évaluer avec l’IA'}
               </button>
             </div>
 
-            {isDecisionLocked ? (
-              <div className="bg-[#0b0f17] border border-amber-500/35 rounded-2xl p-4 space-y-3">
-                <div className="flex items-start gap-2.5 text-xs text-amber-200">
-                  <Crown className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <div className="font-semibold text-white">
-                      Quota quotidien Starter atteint ({saasQuota?.usedToday ?? FREE_DAILY_AI_LIMIT}/
-                      {saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT})
+            <>
+              {/* Priority Safety Edge Card */}
+              <div
+                className={`rounded-2xl p-3.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
+                  safety.priorityTier === 'priority_safe'
+                    ? 'bg-emerald-500/10 border-emerald-500/35'
+                    : 'bg-[#0b0f17] border-white/10'
+                }`}
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <ShieldCheck
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      safety.priorityTier === 'priority_safe' ? 'text-emerald-400' : 'text-slate-400'
+                    }`}
+                  />
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-semibold text-white flex flex-wrap items-center gap-1.5">
+                      <span>
+                        {safety.priorityTier === 'priority_safe'
+                          ? 'Priorité Analyse Sûre'
+                          : safety.priorityTier === 'high_edge'
+                            ? 'Fiabilité Élevée'
+                            : 'Analyse Standard'}
+                      </span>
+                      <span className="font-mono text-emerald-400 tabular-nums">
+                        · Indice {safety.safetyScore}%
+                      </span>
                     </div>
-                    <p className="text-slate-300 leading-relaxed">
-                      Vos accès gratuits du jour sont épuisés. Les statistiques temps réel, classements et compositions restent disponibles. Passez à l’offre Pro Élite pour débloquer le Moteur de Décision IA sans limite.
+                    <p className="text-[11px] text-slate-300 leading-snug">
+                      Option sécurisée : <strong className="text-white">{safety.safeMarketLabel}</strong>{' '}
+                      (couverture ~{safety.doubleChanceProb}% · cote est. {safety.safeMarketOddsEstimate.toFixed(2)})
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={onOpenPremium}
-                  className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs hover:bg-amber-300 transition-colors"
-                >
-                  Découvrir Pro Élite (Analyses illimitées)
-                </button>
+                <span className="font-mono text-[11px] px-2.5 py-1 rounded-lg bg-[#0b0f17]/80 border border-white/10 text-emerald-300 shrink-0 self-start sm:self-center">
+                  Gratuit · Illimité
+                </span>
               </div>
-            ) : (
-              <>
-                {/* Priority Safety Edge Card */}
-                <div
-                  className={`rounded-2xl p-3.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
-                    safety.priorityTier === 'priority_safe'
-                      ? 'bg-emerald-500/10 border-emerald-500/35'
-                      : 'bg-[#0b0f17] border-white/10'
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <ShieldCheck
-                      className={`w-4 h-4 shrink-0 mt-0.5 ${
-                        safety.priorityTier === 'priority_safe' ? 'text-emerald-400' : 'text-slate-400'
-                      }`}
-                    />
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="font-semibold text-white flex flex-wrap items-center gap-1.5">
-                        <span>
-                          {safety.priorityTier === 'priority_safe'
-                            ? 'Priorité Analyse Sûre'
-                            : safety.priorityTier === 'high_edge'
-                              ? 'Fiabilité Élevée'
-                              : 'Analyse Standard'}
-                        </span>
-                        <span className="font-mono text-emerald-400 tabular-nums">
-                          · Indice {safety.safetyScore}%
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-300 leading-snug">
-                        Option sécurisée : <strong className="text-white">{safety.safeMarketLabel}</strong>{' '}
-                        (couverture ~{safety.doubleChanceProb}% · cote est. {safety.safeMarketOddsEstimate.toFixed(2)})
-                      </p>
-                    </div>
-                  </div>
-                  <span className="font-mono text-[11px] px-2.5 py-1 rounded-lg bg-[#0b0f17]/80 border border-white/10 text-slate-300 shrink-0 self-start sm:self-center">
-                    {isPremium
-                      ? 'Pro Élite · Illimité'
-                      : `Starter · ${Math.min(FREE_DAILY_AI_LIMIT, effectiveUsedToday)}/${saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT} analyses/j`}
-                  </span>
-                </div>
 
                 {evaluation ? (
                   <div className="bg-[#0b0f17] border border-emerald-500/25 rounded-2xl p-4 space-y-4">
@@ -866,7 +800,6 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                   </div>
                 )}
               </>
-            )}
           </section>
 
           {/* Scoreboard Summary */}
@@ -1445,43 +1378,19 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
               </div>
               <button
                 type="button"
-                disabled={isAnalysisLocked || isAnalyzing || !isOnline}
+                disabled={isAnalyzing || !isOnline}
                 onClick={() => onRunDeepAnalysis(match)}
                 className="min-h-[44px] px-4 py-2 rounded-xl border border-white/15 bg-white/5 text-white font-medium text-xs hover:bg-white/10 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
-                {isAnalysisLocked
-                  ? 'Générer l’analyse'
-                  : isAnalyzing
-                    ? 'Synthèse en cours...'
-                    : analysis
-                      ? 'Actualiser'
-                      : 'Générer l’analyse'}
+                {isAnalyzing
+                  ? 'Synthèse en cours...'
+                  : analysis
+                    ? 'Actualiser'
+                    : 'Générer l’analyse'}
               </button>
             </div>
 
-            {isAnalysisLocked ? (
-              <div className="bg-[#0b0f17] border border-amber-500/35 rounded-2xl p-4 space-y-3">
-                <div className="flex items-start gap-2.5 text-xs text-amber-200">
-                  <Crown className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <div className="font-semibold text-white">
-                      Quota quotidien Starter atteint ({saasQuota?.usedToday ?? FREE_DAILY_AI_LIMIT}/
-                      {saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT})
-                    </div>
-                    <p className="text-slate-300 leading-relaxed">
-                      Les statistiques temps réel, classements et compositions restent disponibles. Passez à l’offre Pro Élite pour débloquer les analyses IA illimitées et stratégies exclusives.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenPremium}
-                  className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs hover:bg-amber-300 transition-colors"
-                >
-                  Découvrir Pro Élite (Analyses illimitées)
-                </button>
-              </div>
-            ) : analysis ? (
+            {analysis ? (
               <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 space-y-3">
                 <h4 className="text-sm font-semibold text-emerald-300">{analysis.headline}</h4>
                 <p className="text-xs text-slate-300 leading-relaxed">
@@ -1506,27 +1415,15 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
                   </p>
                 </div>
 
-                {isPremium && analysis.premiumExpertStrategy ? (
-                  <div className="mt-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-1">
-                    <div className="flex items-center gap-1.5 font-semibold text-amber-300">
-                      <Crown className="w-3.5 h-3.5" />
-                      <span>Stratégie Exclusive Pro Élite</span>
+                {analysis.premiumExpertStrategy && (
+                  <div className="mt-2 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 space-y-1">
+                    <div className="flex items-center gap-1.5 font-semibold text-emerald-300">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Stratégie de couverture avancée</span>
                     </div>
                     <p className="leading-relaxed">{analysis.premiumExpertStrategy}</p>
                   </div>
-                ) : !isPremium ? (
-                  <button
-                    type="button"
-                    onClick={onOpenPremium}
-                    className="w-full min-h-[44px] mt-1 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-medium flex items-center justify-between hover:bg-amber-500/15 transition-colors"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Lock className="w-3.5 h-3.5" />
-                      Débloquer la stratégie de couverture Pro Élite
-                    </span>
-                    <span className="underline shrink-0">Passer Premium</span>
-                  </button>
-                ) : null}
+                )}
               </div>
             ) : isAnalyzing ? (
               <div className="bg-[#0b0f17] border border-white/10 rounded-2xl p-4 space-y-2.5 animate-pulse">
@@ -1550,44 +1447,20 @@ export const MatchDetailSheet: React.FC<MatchDetailSheetProps> = ({
 
         {/* Fixed Bottom Action CTA */}
         <div className="px-4 pt-3.5 pb-safe border-t border-white/10 bg-[#0b0f17]/95 flex items-center justify-between gap-3">
-          {isDecisionLocked ? (
-            <>
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-amber-300 truncate">
-                  Moteur IA verrouillé ({Math.min(FREE_DAILY_AI_LIMIT, effectiveUsedToday)}/
-                  {saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT})
-                </div>
-                <div className="text-[11px] text-slate-400 truncate">
-                  Passez Pro Élite pour débloquer les pronostics IA
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onOpenPremium}
-                className="min-h-[44px] sm:min-h-[48px] px-4 sm:px-5 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs sm:text-sm flex items-center gap-2 hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Crown className="w-4 h-4" />
-                <span>Passer Pro Élite</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <div className="min-w-0">
-                <div className="text-xs text-slate-400 truncate">{activeMarketLabel}</div>
-                <div className="text-xs sm:text-sm font-mono font-semibold text-white tabular-nums truncate">
-                  Cote {activeOdds.toFixed(2)} · Mise {suggestedStakeEur} €
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleSave}
-                className="min-h-[44px] sm:min-h-[48px] px-4 sm:px-5 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-xs sm:text-sm flex items-center gap-2 hover:bg-emerald-400 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
-              >
-                {savedFeedback ? <Check className="w-4 h-4" /> : <BookmarkPlus className="w-4 h-4" />}
-                <span>{savedFeedback ? 'Pronostic suivi' : 'Suivre ce prono'}</span>
-              </button>
-            </>
-          )}
+          <div className="min-w-0">
+            <div className="text-xs text-slate-400 truncate">{activeMarketLabel}</div>
+            <div className="text-xs sm:text-sm font-mono font-semibold text-white tabular-nums truncate">
+              Cote {activeOdds.toFixed(2)} · Mise {suggestedStakeEur} €
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleSave}
+            className="min-h-[44px] sm:min-h-[48px] px-4 sm:px-5 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-xs sm:text-sm flex items-center gap-2 hover:bg-emerald-400 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
+          >
+            {savedFeedback ? <Check className="w-4 h-4" /> : <BookmarkPlus className="w-4 h-4" />}
+            <span>{savedFeedback ? 'Pronostic suivi' : 'Suivre ce prono'}</span>
+          </button>
         </div>
       </div>
     </div>

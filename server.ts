@@ -248,7 +248,7 @@ async function resolveVerifiedUserSaaSStatus(req: express.Request): Promise<{
   }
 }
 
-function getQuotaSnapshot(subjectKey: string, plan: SaaSPlanTier): {
+function getQuotaSnapshot(subjectKey: string, _plan: SaaSPlanTier): {
   record: { parisDate: string; matchIds: Set<string> };
   quota: SaasQuotaStatus;
 } {
@@ -260,24 +260,14 @@ function getQuotaSnapshot(subjectKey: string, plan: SaaSPlanTier): {
   }
   const unlockedMatchIds = Array.from(record.matchIds);
   const usedToday = unlockedMatchIds.length;
-  const quota: SaasQuotaStatus =
-    plan === 'premium'
-      ? {
-          plan: 'premium',
-          dailyLimit: null,
-          usedToday,
-          remainingToday: null,
-          resetDateParis: parisDate,
-          unlockedMatchIds,
-        }
-      : {
-          plan: 'free',
-          dailyLimit: FREE_DAILY_AI_LIMIT,
-          usedToday,
-          remainingToday: Math.max(0, FREE_DAILY_AI_LIMIT - usedToday),
-          resetDateParis: parisDate,
-          unlockedMatchIds,
-        };
+  const quota: SaasQuotaStatus = {
+    plan: 'free',
+    dailyLimit: null,
+    usedToday,
+    remainingToday: null,
+    resetDateParis: parisDate,
+    unlockedMatchIds,
+  };
   return { record, quota };
 }
 
@@ -3932,22 +3922,9 @@ app.post('/api/decisions/evaluate', async (req, res) => {
       return res.status(400).json({ error: 'Données du match manquantes ou invalides.' });
     }
 
-    // Strict server-side verification of daily SaaS quota for the Calibrated Decision Engine
+    // App is fully free: allow unlimited access for all users
     const entitlement = await resolveVerifiedUserSaaSStatus(req);
-    const verifiedPremium = entitlement.plan === 'premium';
-    const { record, quota } = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan);
-    const alreadyEvaluatedToday = record.matchIds.has(match.id);
-    if (!verifiedPremium && !alreadyEvaluatedToday && record.matchIds.size >= FREE_DAILY_AI_LIMIT) {
-      return res.status(402).json({
-        error: `Quota quotidien Starter atteint (${FREE_DAILY_AI_LIMIT}/${FREE_DAILY_AI_LIMIT} analyses IA gratuites aujourd’hui). Passez à Pro Élite pour un accès illimité.`,
-        code: 'SAAS_QUOTA_EXCEEDED',
-        quota,
-      });
-    }
-
-    if (!verifiedPremium && !alreadyEvaluatedToday) {
-      recordQuotaUsage(entitlement.subjectKey, match.id);
-    }
+    recordQuotaUsage(entitlement.subjectKey, match.id);
 
     const riskProfile: RiskProfile = userProfile?.riskProfile || 'equilibre';
     const decisionsAi = getDecisionsClient();
@@ -4203,7 +4180,7 @@ function buildQuantitativeAnalysisFromRealData(params: {
   bankroll: number;
   isPremium: boolean;
 }): DeepAnalysisResult {
-  const { match, details, riskProfile, bankroll, isPremium } = params;
+  const { match, details, riskProfile, bankroll } = params;
   const favHome = match.aiBaselineWinProb.home >= match.aiBaselineWinProb.away;
   const favTeam = favHome ? match.homeTeam : match.awayTeam;
   const favProb = favHome ? match.aiBaselineWinProb.home : match.aiBaselineWinProb.away;
@@ -4228,9 +4205,7 @@ function buildQuantitativeAnalysisFromRealData(params: {
         ? `Surveiller l'évolution des attaques dangereuses (${match.stats.dangerAttacksHome}-${match.stats.dangerAttacksAway}) et le momentum en direct.`
         : `Valider la composition officielle 45 min avant le coup d'envoi (${match.minuteOrTime} Paris) et suivre l'ouverture de la ligne ${match.odds.overLine}.`,
     riskAdjustedRecommendation: `Profil ${riskProfile} : exposition conseillée de ${kelly}% (${stakeEur} € sur ${bankroll} €) sur ${favTeam} (${favOdds.toFixed(2)}).`,
-    premiumExpertStrategy: isPremium
-      ? `Stratégie Pro Élite : couvrir le scénario serré via ${match.odds.overLine} @ ${match.odds.overOdds.toFixed(2)} ou double chance en cas d'ouverture tardive.`
-      : undefined,
+    premiumExpertStrategy: `Stratégie de couverture avancée : couvrir le scénario serré via ${match.odds.overLine} @ ${match.odds.overOdds.toFixed(2)} ou double chance en cas d'ouverture tardive.`,
     generatedAt: new Date().toISOString(),
   };
 }
@@ -4250,20 +4225,7 @@ app.post('/api/saas/consume', async (req, res) => {
     return res.status(400).json({ error: 'Identifiant du match requis.' });
   }
   const entitlement = await resolveVerifiedUserSaaSStatus(req);
-  const verifiedPremium = entitlement.plan === 'premium';
-  const { record, quota } = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan);
-  const alreadyUnlocked = record.matchIds.has(cleanId);
-  if (!verifiedPremium && !alreadyUnlocked && record.matchIds.size >= FREE_DAILY_AI_LIMIT) {
-    return res.status(402).json({
-      allowed: false,
-      code: 'SAAS_QUOTA_EXCEEDED',
-      error: `Quota quotidien Starter atteint (${FREE_DAILY_AI_LIMIT}/${FREE_DAILY_AI_LIMIT}). Passez à Pro Élite pour continuer.`,
-      quota,
-    });
-  }
-  if (!verifiedPremium && !alreadyUnlocked) {
-    recordQuotaUsage(entitlement.subjectKey, cleanId);
-  }
+  recordQuotaUsage(entitlement.subjectKey, cleanId);
   const updatedQuota = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan).quota;
   return res.json({ allowed: true, quota: updatedQuota });
 });
@@ -4279,23 +4241,10 @@ app.post('/api/predictions/analyze', async (req, res) => {
       return res.status(400).json({ error: 'Match invalide pour l’analyse approfondie.' });
     }
 
-    // Strict server-side verification via Firebase Auth Bearer token + Firestore users/{uid}
+    // App is fully free: allow unlimited deep analysis and expert strategy for everyone
     const entitlement = await resolveVerifiedUserSaaSStatus(req);
-    const verifiedPremium = entitlement.plan === 'premium';
-    const { record, quota } = getQuotaSnapshot(entitlement.subjectKey, entitlement.plan);
-
-    const alreadyAnalyzedToday = record.matchIds.has(match.id);
-    if (!verifiedPremium && !alreadyAnalyzedToday && record.matchIds.size >= FREE_DAILY_AI_LIMIT) {
-      return res.status(402).json({
-        error: `Quota quotidien Starter atteint (${FREE_DAILY_AI_LIMIT}/${FREE_DAILY_AI_LIMIT} analyses IA gratuites aujourd’hui). Passez à Pro Élite pour un accès illimité.`,
-        code: 'SAAS_QUOTA_EXCEEDED',
-        quota,
-      });
-    }
-
-    if (!verifiedPremium && !alreadyAnalyzedToday) {
-      recordQuotaUsage(entitlement.subjectKey, match.id);
-    }
+    const verifiedPremium = true;
+    recordQuotaUsage(entitlement.subjectKey, match.id);
 
     const riskProfile: RiskProfile = userProfile?.riskProfile || 'equilibre';
     const bankroll = userProfile?.bankroll ?? 500;
@@ -4349,7 +4298,7 @@ Forme : Domicile ${match.homeForm.join('-')} (${homeRecent || 'non précisé'}),
 Face-à-face (H2H) : ${h2hLine}
 Cotes : Domicile ${match.odds.home}, Nul ${match.odds.draw ?? 'N/A'}, Extérieur ${match.odds.away}, Ligne ${match.odds.overLine} @ ${match.odds.overOdds}.
 Contexte tactique : ${match.tacticalContext}
-Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement Pro Élite vérifié : ${verifiedPremium ? 'Oui' : 'Non'}.`;
+Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Accès complet gratuit activé : Oui.`;
 
     const schema = {
       type: Type.OBJECT,
@@ -4377,7 +4326,7 @@ Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement
         },
         premiumExpertStrategy: {
           type: Type.STRING,
-          description: 'Stratégie avancée exclusive (couverture ou combiné optimisé) si abonnement premium actif.',
+          description: 'Stratégie avancée de couverture ou combiné optimisé accessible gratuitement à tous les utilisateurs.',
         },
       },
       required: [
@@ -4450,7 +4399,7 @@ Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement
           keyStatisticalDrivers: (parsed.keyStatisticalDrivers || []).slice(0, 4),
           liveTriggerWatch: parsed.liveTriggerWatch,
           riskAdjustedRecommendation: parsed.riskAdjustedRecommendation,
-          premiumExpertStrategy: verifiedPremium ? parsed.premiumExpertStrategy : undefined,
+          premiumExpertStrategy: parsed.premiumExpertStrategy,
           generatedAt: new Date().toISOString(),
         }
       : buildQuantitativeAnalysisFromRealData({
@@ -4458,7 +4407,7 @@ Profil utilisateur : Risque ${riskProfile}, Bankroll ${bankroll} EUR, Abonnement
           details,
           riskProfile,
           bankroll,
-          isPremium: verifiedPremium,
+          isPremium: true,
         });
 
     recordQuotaUsage(entitlement.subjectKey, match.id);

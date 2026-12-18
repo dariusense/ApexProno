@@ -4,8 +4,6 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   ChevronRight,
-  Crown,
-  Lock,
   RefreshCw,
   ShieldCheck,
   Target,
@@ -13,7 +11,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  FREE_DAILY_AI_LIMIT,
   computeMatchSafetyProfile,
   type MarketMovementMatch,
   type MarketMovementsResponse,
@@ -36,24 +33,17 @@ interface MarketMovementsModalProps {
 export const MarketMovementsModal: React.FC<MarketMovementsModalProps> = ({
   isOpen,
   onClose,
-  isPremium,
-  isQuotaExhausted,
-  saasQuota,
-  unlockedMatchIds = [],
   isOnline,
   onSelectMatch,
-  onOpenPremium,
 }) => {
   const [movements, setMovements] = useState<MarketMovementMatch[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [updatedTime, setUpdatedTime] = useState<string>('');
 
-  const isLocked = !isPremium && isQuotaExhausted;
-
   const fetchMovements = useCallback(
     async (force = false) => {
-      if (!isOnline || isLocked) return;
+      if (!isOnline) return;
       setIsLoading(true);
       setError(null);
       try {
@@ -81,19 +71,15 @@ export const MarketMovementsModal: React.FC<MarketMovementsModalProps> = ({
         setIsLoading(false);
       }
     },
-    [isOnline, isLocked],
+    [isOnline],
   );
 
   useEffect(() => {
-    if (!isOpen || isLocked) return;
+    if (!isOpen) return;
     void fetchMovements(false);
-  }, [isOpen, isLocked, fetchMovements]);
+  }, [isOpen, fetchMovements]);
 
   if (!isOpen) return null;
-
-  const effectiveUnlocked = (
-    unlockedMatchIds.length > 0 ? unlockedMatchIds : saasQuota?.unlockedMatchIds || []
-  ).slice(0, FREE_DAILY_AI_LIMIT);
 
   return (
     <div
@@ -120,18 +106,16 @@ export const MarketMovementsModal: React.FC<MarketMovementsModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {!isLocked && (
-              <button
-                type="button"
-                disabled={isLoading || !isOnline}
-                onClick={() => void fetchMovements(true)}
-                aria-label="Actualiser les mouvements de cotes"
-                className="min-h-[44px] min-w-[44px] px-3 rounded-xl border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10 disabled:opacity-50 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">Actualiser</span>
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={isLoading || !isOnline}
+              onClick={() => void fetchMovements(true)}
+              aria-label="Actualiser les mouvements de cotes"
+              className="min-h-[44px] min-w-[44px] px-3 rounded-xl border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10 disabled:opacity-50 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Actualiser</span>
+            </button>
             <button
               type="button"
               onClick={onClose}
@@ -145,41 +129,7 @@ export const MarketMovementsModal: React.FC<MarketMovementsModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
-          {isLocked ? (
-            <div className="rounded-2xl bg-[#0b0f17] border border-amber-500/35 p-5 sm:p-6 space-y-4">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-400 flex items-center justify-center shrink-0">
-                  <Lock className="w-5 h-5" />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="text-base font-semibold text-white">
-                    Section verrouillée · Quota Starter épuisé (
-                    {saasQuota?.usedToday ?? FREE_DAILY_AI_LIMIT}/
-                    {saasQuota?.dailyLimit ?? FREE_DAILY_AI_LIMIT})
-                  </div>
-                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                    Vos 3 accès gratuits du jour ont été utilisés. Passez à{' '}
-                    <strong className="text-amber-300">Pro Élite</strong> pour consulter les
-                    mouvements de cotes en temps réel et les probabilités de scores exacts sans
-                    limitation.
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenPremium();
-                }}
-                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-amber-400 text-slate-950 font-bold text-sm hover:bg-amber-300 transition-colors inline-flex items-center justify-center gap-2"
-              >
-                <Crown className="w-4 h-4 shrink-0" />
-                <span>Débloquer avec Pro Élite</span>
-              </button>
-            </div>
-          ) : (
-            <>
+          <>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                 <span>
                   Comparaison stricte sur la même ligne (DraftKings / ESPN) &amp; modèle statistique
@@ -235,11 +185,6 @@ export const MarketMovementsModal: React.FC<MarketMovementsModalProps> = ({
                   {movements.map((item, idx) => {
                     const { match } = item;
                     const safety = computeMatchSafetyProfile(match);
-                    const isAlreadyUnlocked =
-                      isPremium || effectiveUnlocked.includes(match.id);
-                    const willHitLock =
-                      !isAlreadyUnlocked &&
-                      (isQuotaExhausted || effectiveUnlocked.length >= FREE_DAILY_AI_LIMIT);
 
                     return (
                       <article
@@ -387,15 +332,10 @@ export const MarketMovementsModal: React.FC<MarketMovementsModalProps> = ({
                               onClose();
                               onSelectMatch(match);
                             }}
-                            className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                              willHitLock
-                                ? 'bg-amber-500/15 border border-amber-500/35 text-amber-300 hover:bg-amber-500/25'
-                                : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                            }`}
+                            className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 bg-emerald-500 text-slate-950 hover:bg-emerald-400"
                           >
-                            {willHitLock && <Lock className="w-3.5 h-3.5 shrink-0" />}
-                            <span>{willHitLock ? 'Verrouillé · Pro Élite' : 'Ouvrir le match'}</span>
-                            {!willHitLock && <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
+                            <span>Ouvrir le match</span>
+                            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
                           </button>
                         </div>
                       </article>
@@ -410,7 +350,6 @@ export const MarketMovementsModal: React.FC<MarketMovementsModalProps> = ({
                 (probabilités indicatives, sans garantie de résultat).
               </p>
             </>
-          )}
         </div>
       </div>
     </div>

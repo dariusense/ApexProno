@@ -13,7 +13,6 @@ import {
 import {
   Activity,
   CheckCircle2,
-  Crown,
   Download,
   Filter,
   MessageSquare,
@@ -135,7 +134,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [userSearch, setUserSearch] = useState('');
   const [messageSearch, setMessageSearch] = useState('');
   const [messageStatusFilter, setMessageStatusFilter] = useState<'all' | 'nouveau' | 'traite'>('all');
-  const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
+  const [updatingUserId] = useState<string | null>(null);
   const [updatingMessageId, setUpdatingMessageId] = useState<string | null>(null);
   const [replyOpenId, setReplyOpenId] = useState<string | null>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -305,10 +304,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     };
   }, [currentUser, isAdmin]);
 
-  const premiumCount = useMemo(
-    () => usersList.filter((u) => u.subscriptionTier === 'premium').length,
-    [usersList],
-  );
 
   const aiAndPicksCount = useMemo(
     () =>
@@ -396,38 +391,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-  };
-
-  const handleToggleUserPremium = async (targetUser: AdminUserRecord) => {
-    if (!currentUser || !isAdmin || !isOnline) return;
-    const nextTier: 'free' | 'premium' =
-      targetUser.subscriptionTier === 'premium' ? 'free' : 'premium';
-    setUpdatingUserId(targetUser.uid);
-    setErrorMsg(null);
-    const userPath = `users/${targetUser.uid}`;
-    try {
-      await updateDoc(doc(db, 'users', targetUser.uid), {
-        subscriptionTier: nextTier,
-        updatedAt: serverTimestamp(),
-      });
-      logUserActivity({
-        user: currentUser,
-        action: 'admin_update',
-        label: `Statut ${nextTier.toUpperCase()} · ${targetUser.displayName}`,
-        details: `${targetUser.email} passé en ${nextTier}`,
-      });
-    } catch (err) {
-      setErrorMsg('Impossible de mettre à jour le statut de cet utilisateur.');
-      if (!isOfflineFirestoreError(err)) {
-        try {
-          handleFirestoreError(err, OperationType.UPDATE, userPath);
-        } catch {
-          // Non-fatal UI surface
-        }
-      }
-    } finally {
-      setUpdatingUserId(null);
-    }
   };
 
   const handleToggleSupportStatus = async (msg: SupportMessageRecord) => {
@@ -589,8 +552,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
       )}
 
-      {/* 4 KPI Cards */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      {/* 3 KPI Cards */}
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         <div className="rounded-2xl bg-[#131a26] border border-white/10 p-4 space-y-2">
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span>Utilisateurs inscrits</span>
@@ -598,16 +561,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
           <div className="font-display text-3xl font-bold text-white tabular-nums">
             {loadingUsers ? '—' : usersList.length}
-          </div>
-        </div>
-
-        <div className="rounded-2xl bg-[#131a26] border border-white/10 p-4 space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Abonnés Premium</span>
-            <Crown className="w-4 h-4 text-amber-400 shrink-0" />
-          </div>
-          <div className="font-display text-3xl font-bold text-emerald-400 tabular-nums">
-            {loadingUsers ? '—' : premiumCount}
           </div>
         </div>
 
@@ -776,8 +729,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           ) : (
             <div className="space-y-2.5">
               {filteredUsers.map((u) => {
-                const isPremium = u.subscriptionTier === 'premium';
-                const isBusy = updatingUserId === u.uid;
+                void updatingUserId;
                 return (
                   <article
                     key={u.uid}
@@ -788,15 +740,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         <span className="text-sm font-semibold text-white truncate">
                           {u.displayName}
                         </span>
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold ${
-                            isPremium
-                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                              : 'bg-white/5 border-white/10 text-slate-400'
-                          }`}
-                        >
-                          {isPremium && <Crown className="w-3 h-3" />}
-                          {isPremium ? 'PREMIUM' : 'GRATUIT'}
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold bg-emerald-500/15 border-emerald-500/35 text-emerald-300">
+                          Accès gratuit
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -807,23 +752,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         <span className="font-mono tabular-nums">{u.bankroll} €</span>
                       </div>
                     </div>
-
-                    <button
-                      type="button"
-                      disabled={!isOnline || isBusy}
-                      onClick={() => handleToggleUserPremium(u)}
-                      className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
-                        isPremium
-                          ? 'bg-white/5 border border-white/15 text-slate-200 hover:bg-rose-500/15 hover:border-rose-500/40 hover:text-rose-200'
-                          : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                      }`}
-                    >
-                      {isBusy
-                        ? 'Mise à jour...'
-                        : isPremium
-                          ? 'Désactiver Premium'
-                          : 'Activer Premium'}
-                    </button>
                   </article>
                 );
               })}

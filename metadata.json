@@ -1,6 +1,6 @@
 {
   "name": "ApexProno — Pronostics Sportifs & Analytique IA",
-  "description": "Application mobile PWA de pronostics sportifs en temps réel avec statistiques détaillées, décisions calibrées par IA, alertes push en direct, abonnement premium et mode hors-ligne.",
+  "description": "Application mobile PWA gratuite de pronostics sportifs en temps réel avec statistiques détaillées, décisions calibrées par IA, analyses d’experts, alertes push en direct et rappel quotidien à 08h00.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
